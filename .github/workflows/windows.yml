@@ -1,0 +1,85 @@
+name: Windows x64
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.binary.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DSOUNDBOY_COMMIT=$env:GITHUB_SHA
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Check standalone EXE and start the native dialog without devices
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -products * -latest -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (!$dumpbin) { throw 'dumpbin.exe missing' }
+          $isolated = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'standalone')
+          $exe = Copy-Item build\Release\Soundboy.exe $isolated.FullName -PassThru
+          $output = & $dumpbin /DEPENDENTS $exe.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Import inspection failed' }
+          $imports = $output | ForEach-Object { if ($_ -match '^\s+(\S+\.dll)\s*$') { $Matches[1] } }
+          if (!$imports) { throw 'No DLLs found' }
+          foreach ($dll in $imports) {
+            Write-Host $dll
+            if ($dll -notmatch '^(kernel32|user32|gdi32|ole32|oleaut32|avrt|comctl32|advapi32|shell32|shlwapi|winmm|propsys|ntdll|bcrypt|ucrtbase|api-ms-win-[\w-]+)\.dll$') {
+              throw "Unexpected dependency: $dll"
+            }
+          }
+          $p = Start-Process $exe.FullName -ArgumentList '--smoke-test' -WorkingDirectory $isolated.FullName -PassThru
+          if (!$p.WaitForExit(15000)) { $p.Kill(); throw 'Dialog smoke test timed out' }
+          if ($p.ExitCode -ne 0) { throw "Dialog smoke test failed with $($p.ExitCode)" }
+          $version = $exe.VersionInfo.ProductVersion
+          if (!$version.Contains($env:GITHUB_SHA)) { throw 'Missing revision' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$($exe.VersionInfo.FileVersion)") { throw 'Tag/version mismatch' }
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
+          "Soundboy $version  " >> $env:GITHUB_STEP_SUMMARY
+          "SHA-256 $hash" >> $env:GITHUB_STEP_SUMMARY
+      - name: Upload standalone executable
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: binary
+        with:
+          path: build/Release/Soundboy.exe
+          archive: false
+          if-no-files-found: error
+      - name: Link download
+        run: echo '[Download Soundboy.exe](${{ steps.binary.outputs.artifact-url }})' >> $env:GITHUB_STEP_SUMMARY
+
+  prerelease:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: Soundboy.exe
+      - name: Publish the tested executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $repo = $env:GITHUB_REPOSITORY
+          $tag = $env:GITHUB_REF_NAME
+          $hash = (Get-FileHash Soundboy.exe -Algorithm SHA256).Hash
+          if ($hash -ne '${{ needs.build.outputs.digest }}') { throw 'Unexpected binary digest' }
+          $notes = "Windows 11 x64. Unsigned test build. Requires VB-CABLE installed separately. [Setup and test guide](https://github.com/$repo/blob/$tag/README.md). SHA-256 $hash"
+          gh release create $tag Soundboy.exe --repo $repo --verify-tag --prerelease --title "Soundboy $tag" --notes $notes

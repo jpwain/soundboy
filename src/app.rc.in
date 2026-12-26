@@ -1,0 +1,69 @@
+#include <windows.h>
+#include <commctrl.h>
+#include "ids.h"
+
+1 RT_MANIFEST "@CMAKE_CURRENT_SOURCE_DIR@/src/Soundboy.manifest"
+
+1 VERSIONINFO
+ FILEVERSION 0,1,0,1
+ PRODUCTVERSION 0,1,0,1
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS VS_FF_PRERELEASE
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "040904b0"
+  BEGIN
+   VALUE "FileDescription", "Soundboy virtual microphone mixer\0"
+   VALUE "FileVersion", "@SOUNDBOY_VERSION@\0"
+   VALUE "ProductName", "Soundboy\0"
+   VALUE "ProductVersion", "@SOUNDBOY_VERSION@ (@SOUNDBOY_COMMIT@)\0"
+   VALUE "OriginalFilename", "Soundboy.exe\0"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x409, 1200
+ END
+END
+
+IDD_MAIN DIALOGEX 0, 0, 336, 319
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CAPTION "Soundboy  @SOUNDBOY_VERSION@"
+FONT 9, "Segoe UI"
+BEGIN
+    GROUPBOX "Audio devices", -1, 8, 6, 320, 100
+    LTEXT "&Microphone", -1, 17, 21, 63, 10
+    COMBOBOX ID_MIC, 82, 18, 236, 108, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&Output", -1, 17, 40, 63, 10
+    COMBOBOX ID_OUTPUT, 82, 37, 236, 108, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Cable &return", -1, 17, 59, 63, 10
+    COMBOBOX ID_RETURN, 82, 56, 236, 108, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&Headphones", -1, 17, 78, 63, 10
+    COMBOBOX ID_PHONES, 82, 75, 236, 108, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "", ID_DEFAULTS, 17, 92, 301, 10, SS_ENDELLIPSIS | SS_NOPREFIX
+
+    GROUPBOX "Levels", -1, 8, 111, 320, 77
+    LTEXT "Mic &gain", -1, 17, 126, 62, 10
+    CONTROL "", ID_MIC_GAIN, "msctls_trackbar32", WS_TABSTOP | TBS_NOTICKS, 80, 123, 209, 15
+    RTEXT "80%", ID_MIC_PERCENT, 290, 126, 28, 10
+    LTEXT "Test &gain", -1, 17, 143, 62, 10
+    CONTROL "", ID_TEST_GAIN, "msctls_trackbar32", WS_TABSTOP | TBS_NOTICKS, 80, 140, 209, 15
+    RTEXT "50%", ID_TEST_PERCENT, 290, 143, 28, 10
+    LTEXT "Mic input", -1, 17, 159, 62, 10
+    CONTROL "", ID_MIC_METER, "msctls_progress32", PBS_SMOOTH, 82, 160, 236, 8
+    LTEXT "Mix output", -1, 17, 172, 62, 10
+    CONTROL "", ID_MIX_METER, "msctls_progress32", PBS_SMOOTH, 82, 173, 236, 8
+
+    PUSHBUTTON "&Start", ID_START, 9, 196, 63, 19
+    PUSHBUTTON "S&top", ID_STOP, 77, 196, 63, 19
+    PUSHBUTTON "&Play test sound", ID_TEST, 146, 196, 96, 19
+    PUSHBUTTON "Re&fresh", ID_REFRESH, 248, 196, 79, 19
+    PUSHBUTTON "&Record && play back 5 seconds", ID_VERIFY, 9, 221, 156, 19
+    LTEXT "Ctrl + Alt + F8 when running", ID_HOTKEY, 172, 226, 155, 14
+    LTEXT "Stopped", ID_STATE, 10, 250, 197, 13, SS_NOPREFIX
+    PUSHBUTTON "&Copy diagnostics", ID_COPY, 216, 246, 111, 19
+    LTEXT "", ID_HELP, 10, 270, 316, 42, SS_NOPREFIX
+END
