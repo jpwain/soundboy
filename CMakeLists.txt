@@ -8,13 +8,12 @@ set(SOUNDBOY_VERSION "${PROJECT_VERSION}-poc.1")
 set(SOUNDBOY_COMMIT "local" CACHE STRING "Source revision")
 
 # Only miniaudio's core and rate converter are used. No runtime downloads.
-set(ma_dir "${CMAKE_BINARY_DIR}/third_party")
-file(MAKE_DIRECTORY "${ma_dir}")
-file(DOWNLOAD
-  "https://raw.githubusercontent.com/mackron/miniaudio/877ea4a7c2601c7b0f2a44e83dfac42e6470fea6/miniaudio.h"
-  "${ma_dir}/miniaudio.h"
-  EXPECTED_HASH SHA256=6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e
-  TLS_VERIFY ON TIMEOUT 90)
+# 0.11.26, https://github.com/mackron/miniaudio/commit/877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+set(ma_dir "${CMAKE_CURRENT_SOURCE_DIR}/third_party/miniaudio")
+file(SHA256 "${ma_dir}/miniaudio.h" ma_hash)
+if(NOT ma_hash STREQUAL "6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e")
+  message(FATAL_ERROR "Unexpected miniaudio header. Check the source and update its pin.")
+endif()
 add_library(rate_converter STATIC src/miniaudio.cpp)
 target_include_directories(rate_converter SYSTEM PUBLIC "${ma_dir}")
 target_compile_definitions(rate_converter PUBLIC MA_NO_DEVICE_IO MA_NO_THREADING
