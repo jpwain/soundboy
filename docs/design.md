@@ -2,7 +2,9 @@
 
 [Overview](README.md) · [Routing](routing.md) · [Library evidence](components.md)
 
-The behaviors below are proposals unless identified as documented. Keep four interfaces separable so the game route can be tested without an Akai and the sampler can be tested without a game.
+PoC 1 uses one dialog and one MMCSS audio worker servicing independent WASAPI events. The worker owns the mic queue, rate converter and render buffer. Verification restarts the mix with a separate cable reader and stops it before headphone playback. Minimizing keeps audio active. Closing the dialog exits the probe. Ctrl+Alt+F8 only triggers a test sound. All voice transmission decisions belong to the receiving application.
+
+The behaviors below are longer-term proposals unless identified as documented. Keep four interfaces separable so the game route can be tested without an Akai and the sampler can be tested without a game.
 
 | Subsystem | Accepts → produces | Responsibility and substitute for tests |
 |---|---|---|
@@ -15,7 +17,7 @@ The behaviors below are proposals unless identified as documented. Keep four int
 
 **Documented.** WinMM's short-message callback carries status and data with a driver timestamp in milliseconds from `midiInStart`. With `MIDI_IO_STATUS`, handle `MIM_MOREDATA` as data as well as an overload indication. Microsoft warns against calling multimedia functions from the callback due to deadlock risk. [midiInOpen](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-midiinopen) · [MIM_DATA](https://learn.microsoft.com/en-us/windows/win32/multimedia/mim-data) · [MidiInProc](https://learn.microsoft.com/en-us/previous-versions/dd798460%28v%3Dvs.85%29)
 
-**Proposed adapter.** Open only the selected port. At entry sample QueryPerformanceCounter (QPC). Copy fixed-size short events into a bounded queue without file access, allocation, UI calls or reentrant port operations. Retain raw timestamps for diagnosis, including wrap and restarts. Use arrival QPC for local latency measurement. Ignore unrelated real-time, aftertouch and SysEx traffic. Never assume that a callback's arrival time is the physical strike time.
+**Proposed adapter for the Akai LPD8.** Test the actual preset with the controller editor open and closed. Open only the selected port. At entry sample QueryPerformanceCounter (QPC). Copy fixed-size short events into a bounded queue without file access, allocation, UI calls or reentrant port operations. Retain raw timestamps for diagnosis, including wrap and restarts. Use arrival QPC for local latency measurement. Ignore unrelated real-time, aftertouch and SysEx traffic. Never assume that a callback's arrival time is the physical strike time.
 
 - Learn by port, channel, message kind and note or controller number. Show raw values, identify conflicting assignments and offer replace/cancel. Validate by pressing, holding and releasing each pad, then slowly turning each knob end to end. Keep the Learn dialog from transmitting test hits.
 - Normalize Note On with velocity zero to release. Accept explicit Note Off. A fresh nonzero Note On retriggers even on the same pitch and resets that pad's phase. Release prevents future repeats while an existing one-shot finishes. Handle All Notes Off, All Sound Off, device removal and panic. [MIDI Association message summary](https://midi.org/summary-of-midi-1-0-messages)
@@ -49,7 +51,7 @@ A note division needs a tempo. Start with an editable local BPM, 120 by default,
 
 At 48 kHz, eight 10-second mono float clips need `8 × 10 × 48,000 × 4 = 15,360,000` bytes (14.65 MiB). Stereo doubles it. Start testing a 64 MiB decoded budget including retired banks and staged replacements. Account separately for decoder scratch and process memory. Show the required space and retain the previous slot on failure. Reject over-budget loads explicitly while the need for long-file streaming is unknown. Warm buffers before publication. On a rate change rebuild from the originals.
 
-**Bounded polyphony.** Start with 32 active voices plus a small fixed reserve for short fades. Each trigger takes a free cursor over immutable PCM. Otherwise steal a quiet releasing voice, then the oldest tail from the most crowded slot. Protect fresh attacks when possible. Fade stolen tails over roughly 2–5 ms from the reserve. If exhausted, use a bounded de-click ramp and count it. Count steals separately from dropped triggers. An optional same-pad choke policy may be preferable for spoken clips.
+**Bounded polyphony.** Start with 32 active voices plus a small fixed reserve for short fades. Each trigger takes a free cursor over immutable PCM. Otherwise steal a quiet releasing voice, then the oldest tail from the most crowded slot. Protect fresh attacks when possible. Fade stolen tails over roughly 2–5 ms from the reserve. If exhausted, use a bounded de-click ramp and count it. Count steals separately from dropped triggers. Compare same-pad choke for speech with overlap for percussion before committing to a default. Treat 1/64 as a required local rate and stress case. Remote clarity through a voice codec is a separate listening question.
 
 At 120 BPM, eight held pads at 1/64 generate 256 starts/s. One-second tails would need roughly 256 concurrent voices for full overlap. A 32-voice pool could preserve only about 125 ms per voice under uniform stealing. Confirm the musical result and choose the cap using CPU traces. Eight slots do not bound polyphony.
 

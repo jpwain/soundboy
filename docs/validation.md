@@ -2,14 +2,21 @@
 
 [Overview](README.md) · [Route details](routing.md) · [Engine contract](design.md)
 
-**These tests have not been run.** The immediate decision is whether a clean, low-delay virtual mic works in TF2 on this PC. Gate A needs no board code. Gate B is the only proposed software proof of concept. The longer qualification matrix is later work, conditional on feasibility.
+**Windows hardware and game tests are pending.** Start with the [PoC 1 user guide](../README.md). The local gate is a clear, isolated recording of the actual cable return. The integration gate is ordinary speech and a recognizable test sound at a consenting remote listener. Soundboy never manages a game's voice transmission. The no-code test below is an optional baseline for isolating a routing failure.
+
+## PoC 1 · Standalone mixer
+
+- Test in a clean folder with just the EXE. Verify that a missing driver or disconnected mic leaves the application idle. The DLL inspection and dialog smoke test in CI do not exercise real devices.
+- With Windows Listen off, check speech alone, test sound alone, then both at moderate levels. Verify five seconds of return audio with headphone playback and no ongoing mic forwarding. Restart and use the shortcut with the game focused. Minimize, restore and stop. Check the shortcut is released. Try denied mic permission, a busy shortcut, unplug and sleep/resume. Re-arm deliberately.
+- Select the virtual mic in Steam and use normal push-to-talk in TF2. Compare direct speech with mixed speech in the same session. Check attacks, quiet passages, gain pumping and distortion. A fresh trigger while push-to-talk is inactive should not reach the peer. If the listener misses an attack or tail, check normal key timing and the cable recording separately. Do not change binds or automate transmission.
+- Run for at least 30 minutes under game load. Look for delay growth, discontinuities and leaks. Record diagnostics, process private memory and process CPU seconds per wall second. Initial targets are below 50 MiB private memory and 5% of one logical core during ordinary mixing. The larger sample-bank targets below apply to later phases.
 
 ## Gate A · No-code route test
 
 **Kit.** Target Windows 11 machine, real headset or mic, headphones, a vendor cable or isolated interface loopback, a player and recorder with explicit endpoint selection, short nonmusical click tests and a consenting second client in a private TF2 session with voice enabled. Use moderate levels. Do not record other players or publish test audio.
 
-1. Record OS build, audio driver versions, hardware and game/server version. Photograph or note current playback, recording and communications defaults, mic Listen state, levels, enhancements, Steam settings and game binds. Establish that ordinary speech works through the physical mic with push-to-talk. Check for voice restrictions or a muted player before blaming routing.
-2. If available try dedicated interface loopback. Otherwise install the approved cable per vendor instructions, reboot and recheck defaults. Keep playback on headphones. Send a distinctive click sequence to **CABLE Input** and explicitly record **CABLE Output**. Verify that unrelated playback on headphones is absent. Record formats, cable status and gain. A signal meter alone is insufficient.
+1. Before installation record OS build and edition, audio driver versions, hardware, Memory Integrity, exclusive-mode settings, game executable and server version. Photograph or note current playback, recording and communications defaults, mic Listen state, levels, enhancements, Steam settings and game binds. Establish that ordinary speech works through the physical mic with push-to-talk. Check for voice restrictions or a muted player before blaming routing.
+2. If available try dedicated interface loopback. Otherwise install the approved cable per vendor instructions, reboot and recheck defaults. Keep playback on headphones. Send a distinctive click sequence to **CABLE Input** and explicitly record **CABLE Output**. Verify that unrelated playback on headphones is absent. Record formats, cable status and gain. A signal meter alone is insufficient. With an external stereo test player compare left-only, right-only and dual-mono markers to expose any one-channel capture. Soundboy sends dual mono on stereo endpoints.
 3. For this experiment only, forward the physical mic through Windows Listen to that same playback endpoint, or use an existing mixer with a dedicated bus. Verify speech only, clicks only, both together and silence. Never route the cable's own recording side back to its input. If Listen is unavailable, an existing mixer can copy mic input to the chosen cable playback device. Label that path in the result.
 4. Run the matrix below with speech and clicks clearly distinguishable. Use the game's normal talk bind. Test an already-held key, simultaneous press/hit, and release near the sample tail. Check quiet and loud attacks, long speech, roll-like bursts, clipping, silence gating, voice attenuation and whether the first hit or tail is cut off. Use Steam Chat's test separately. Confirm the signal remotely and repeat after relaunch.
 5. Restore Listen and default devices, Steam and game settings, gains and enhancements. Stop all forwarding and verify clean direct speech again. Before testing the app mix, explicitly check that the earlier Listen path is off. A second copy of speech creates echo and invalidates mute and delay tests.
@@ -21,20 +28,21 @@ Let P mean physical mic and V mean the virtual recording endpoint. Each row is a
 | Trial | Windows default recording | Communications recording | Steam Chat input | TF2 input if available | Question |
 |---|---|---|---|---|---|
 | Baseline | P | P | P | Default | Can the peer hear normal speech? |
-| Game only | P | P | P | V | Can we avoid global changes? |
 | Steam only | P | P | V | Default | Does Steam Chat choice affect this game build? |
+| Game only | P | P | P | V | Can we avoid global changes? Record “no selector” if unavailable. |
+| Windows per-app | P | P | P | Default | If offered, set only the TF2 input override to V. Does it persist? |
 | Recording role | V | P | Default | Default | Does the default recording role suffice? |
 | Communications role | P | V | Default | Default | Does the communications role suffice? |
 | Both roles | V | V | Default | Default | Is there a workable default route? |
 | Conflict | V | V | P | Default | Can Steam override those defaults? |
 
-Repeat promising rows with TF2 already running, after a TF2 restart, then after a Steam restart if needed. For ambiguous results, turn off Listen and deliberately send only the click to V and speech to P. Then restore the combined path. Record the **least invasive reproducible selection** and whether each change survives restart. A click at a local meter but silence at the peer localizes the next investigation to selection, PTT, gating or the game path.
+Clear per-app overrides before testing system roles. Check another voice app explicitly pinned to P for isolation. Repeat promising rows with TF2 already running, after a TF2 restart, then after a Steam restart if needed. For ambiguous results, turn off Listen and deliberately send only the click to V and speech to P. Then restore the combined path. Record the **least invasive reproducible selection** and whether each change survives restart. A click at a local meter but silence at the peer localizes the next investigation to selection, PTT, gating or the game path.
 
-**Pass** when the remote client hears both sources once and unrelated playback never enters the route. Reject a route with unavoidable leakage or unacceptable setup. If no row works, reproduce in a normal recording app and compare a second existing endpoint. If TF2 still cannot use it, stop before building the engine. Listen delay by itself does not disqualify app-owned mixing.
+**Pass** when the peer consistently hears clear speech and distinct attacks without doubling, objectionable clipping, gating or desktop leakage while the key is held. Record whether the required input selection is acceptable. Reject a route with unavoidable leakage or unacceptable setup. If no row works, reproduce in a normal recording app and compare a second existing endpoint. If TF2 still cannot use it, stop before building the engine. Listen delay by itself does not disqualify app-owned mixing.
 
-## Gate B · One narrow future probe
+## Gate B · Later instrumented measurements
 
-Only after A passes, budget one short experiment on one PC. No settings app, installer, MIDI learn, pitch, library browser, managed/native shootout or driver work. Use explicit endpoint IDs, one fixed tempo, one predecoded mono PCM click, one note and one absolute CC. Trace locally to a bounded memory buffer. A secure mute and stop control is required even for testing.
+After the routing checks, extend measurements on one PC across PoC 2 and 3. No settings app, installer, MIDI learn, pitch, library browser, managed/native shootout or driver work. Use explicit endpoint IDs, one fixed tempo, one predecoded mono PCM click, one note and one absolute CC. Trace locally to a bounded memory buffer. A secure mute and stop control is required even for testing.
 
 1. **Cable floor.** Render timestamped isolated clicks into the chosen output with the mic off. Record the virtual return separately. Measure default shared mode, then one legal shorter period and one conservative cable adjustment, changing one variable at a time. Keep the actual game connected when possible. If an extra recorder changes latency, report the observer effect and repeat game-only.
 2. **Speech.** Add one physical capture stream, bounded FIFO and adjustable resampler. Compare uncompensated fill slope briefly with correction enabled on the same hardware. Stop an uncorrected run before exhausting margin. Check at least 30 minutes of corrected operation including game load. Compare an injected mic transient with direct capture.
