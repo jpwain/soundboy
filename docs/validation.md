@@ -2,9 +2,14 @@
 
 [Overview](README.md) · [Route details](routing.md) · [Engine contract](design.md)
 
-**Windows hardware and game tests are pending.** Start with the [PoC 1 user guide](../README.md). The local gate is a clear, isolated recording of the actual cable return. The integration gate is ordinary speech and a recognizable test sound at a consenting remote listener. Soundboy never manages a game's voice transmission. The no-code test below is an optional baseline for isolating a routing failure.
+**Peer confirmation and sustained testing are pending.** Start with the [PoC 1 user guide](../README.md). The local gate is a clear, isolated recording of the actual cable return. The integration gate is ordinary speech and a recognizable test sound at a consenting remote listener. Soundboy never manages a game's voice transmission. The no-code test below is an optional baseline for isolating a routing failure.
 
 ## PoC 1 · Standalone mixer
+
+The first field test on 0.1.0 launched successfully with working meters and apparently clean cable playback. The tester reported quiet speech and an ambiguous tone in Steam and TF2. Ten triggers reached the mixer in the reported session. One mic underflow and zero limited frames were logged. These counters cannot establish the recording source used by the game. The 0.1.1 retest adds a distinct spoken clip, app-only mic mute and peak readings to separate routing from level issues.
+
+- Follow the [isolation test](../README.md#is-the-game-hearing-the-cable) in Steam and TF2 independently. Test F8 and Alt+S with ordinary push-to-talk. Capture diagnostics immediately after the cable test, then separately after live use.
+- Verify embedded clips and a local WAV, including a file with non-ASCII characters in its name. Cancel selection and try a silent WAV. Both should preserve the previous clip. Check gain boost with quiet speech and lower gain if limiting appears.
 
 - Test in a clean folder with just the EXE. Verify that a missing driver or disconnected mic leaves the application idle. The DLL inspection and dialog smoke test in CI do not exercise real devices.
 - With Windows Listen off, check speech alone, test sound alone, then both at moderate levels. Verify five seconds of return audio with headphone playback and no ongoing mic forwarding. Restart and use the shortcut with the game focused. Minimize, restore and stop. Check the shortcut is released. Try denied mic permission, a busy shortcut, unplug and sleep/resume. Re-arm deliberately.

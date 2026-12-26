@@ -2,7 +2,7 @@
 
 [Overview](README.md) · [Routing](routing.md) · [Library evidence](components.md)
 
-PoC 1 uses one dialog and one MMCSS audio worker servicing independent WASAPI events. The worker owns the mic queue, rate converter and render buffer. Verification restarts the mix with a separate cable reader and stops it before headphone playback. Minimizing keeps audio active. Closing the dialog exits the probe. Ctrl+Alt+F8 only triggers a test sound. All voice transmission decisions belong to the receiving application.
+PoC 1 uses one dialog and one MMCSS audio worker servicing independent WASAPI events. The worker owns the mic queue, rate converter and render buffer. Verification restarts the mix with a separate cable reader and stops it before headphone playback. Minimizing keeps audio active. Closing the dialog exits the probe. The global shortcut defaults to F8 and only triggers the selected sound. Load a single WAV while stopped or use an embedded clip. Mic mute applies to the app mix alone. All voice transmission decisions belong to the receiving application.
 
 The behaviors below are longer-term proposals unless identified as documented. Keep four interfaces separable so the game route can be tested without an Akai and the sampler can be tested without a game.
 

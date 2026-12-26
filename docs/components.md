@@ -4,7 +4,7 @@
 
 ## PoC 1 selection
 
-MSVC and native controls meet the single-EXE requirement and provide direct access to Windows audio timing. The probe uses miniaudio 0.11.26 only for sample-rate conversion. The checked-in header has a pinned source revision and SHA-256 digest. The static CRT, Windows imports and standalone launch are checked by [CI](../.github/workflows/windows.yml). Alternative stacks remain options if measured results justify a change.
+MSVC and native controls meet the single-EXE requirement and provide direct access to Windows audio timing. The probe uses miniaudio 0.11.26 for WAV decoding and sample-rate conversion. The checked-in header has a pinned source revision and SHA-256 digest. The static CRT, Windows imports and standalone launch are checked by [CI](../.github/workflows/windows.yml). Alternative stacks remain options if measured results justify a change.
 
 ## How to choose
 
