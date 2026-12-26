@@ -20,7 +20,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Configure
-        run: cmake -S . -B build -A x64 -DSOUNDBOY_COMMIT=$env:GITHUB_SHA
+        run: cmake -S . -B build -A x64 "-DSOUNDBOY_COMMIT:STRING=$env:GITHUB_SHA"
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test
@@ -45,9 +45,11 @@ jobs:
           $p = Start-Process $exe.FullName -ArgumentList '--smoke-test' -WorkingDirectory $isolated.FullName -PassThru
           if (!$p.WaitForExit(15000)) { $p.Kill(); throw 'Dialog smoke test timed out' }
           if ($p.ExitCode -ne 0) { throw "Dialog smoke test failed with $($p.ExitCode)" }
-          $version = $exe.VersionInfo.ProductVersion
-          if (!$version.Contains($env:GITHUB_SHA)) { throw 'Missing revision' }
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$($exe.VersionInfo.FileVersion)") { throw 'Tag/version mismatch' }
+          $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe.FullName)
+          $version = $info.ProductVersion
+          Write-Host "Build $version, file version $($info.FileVersion), expected revision $env:GITHUB_SHA"
+          if ($version -ne "$($info.FileVersion) ($env:GITHUB_SHA)") { throw 'Incorrect version resource' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$($info.FileVersion)") { throw 'Tag/version mismatch' }
           $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
           "Soundboy $version  " >> $env:GITHUB_STEP_SUMMARY
           "SHA-256 $hash" >> $env:GITHUB_STEP_SUMMARY
