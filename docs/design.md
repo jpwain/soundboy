@@ -2,7 +2,7 @@
 
 [Overview](README.md) · [Routing](routing.md) · [Library evidence](components.md)
 
-PoC 2 uses one dialog and one MMCSS audio worker servicing independent WASAPI events. The worker owns the mic queue, rate converter and render buffer. Verification restarts the mix with a separate cable reader and stops it before headphone playback. Minimizing keeps audio active. Closing the dialog exits the probe. The global shortcut defaults to F8 and only triggers the selected sound. Load a single WAV while stopped or use an embedded clip. Mic mute applies to the app mix alone. All voice transmission decisions belong to the receiving application.
+PoC 2.1 uses one dialog and a dedicated MMCSS worker for the mic and VB-CABLE. A separate worker owns the optional shared-mode headphone stream. Each worker resamples the selected clip once at startup for its own device and advances an independent cursor. A live trigger restarts both cursors. The headphone renderer gets only the clip and its local gain. It does not read the microphone, cable mix or return. Disabling monitoring releases the headphone stream without stopping the mic. Verification suspends local effects, restarts the mix with a separate cable reader and stops it before headphone playback. Minimizing keeps audio active. Closing the dialog exits the probe. The global shortcut defaults to F8 and only triggers the selected sound. Load a single WAV while stopped or use an embedded clip. Mic mute applies to the app mix alone. All voice transmission decisions belong to the receiving application.
 
 The behaviors below are longer-term proposals unless identified as documented. Keep four interfaces separable so the game route can be tested without an Akai and the sampler can be tested without a game.
 

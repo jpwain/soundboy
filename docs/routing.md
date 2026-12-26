@@ -6,7 +6,7 @@
 
 A game needs to **record** the final mix. In Windows Core Audio, MMDevice enumerates endpoints and WASAPI transfers packets through them. Loopback lets a client read audio already going to a render endpoint. Even process-specific loopback is a capture source for the caller. I found no documented way in these client APIs to publish an arbitrary PCM stream as a new recording device for another program. This conclusion is limited to these client APIs. [WASAPI](https://learn.microsoft.com/en-us/windows/win32/coreaudio/wasapi) · [Loopback](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) · [Application loopback sample](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/)
 
-Proposed signal path, with independent clocks marked A and B.
+Signal path with independent mic, cable and headphone clocks A, B and C.
 
 ```text
 physical mic (capture A) → mono FIFO → adaptive rate conversion → mic gain ─┐
@@ -19,7 +19,8 @@ Akai → events → frame scheduler → cached voices (render clock B) → pad b
                                                          ↓ game capture, PTT, codec
                                                     server → remote listener
 
-game audio + remote players → normal headphones       [separate playback endpoint]
+same trigger → cached effect → local volume ─┐
+game audio + remote players ────────────────┴→ headphones (shared playback C)
 ```
 
 The driver names are from the **cable's** perspective. Its Input accepts playback and its Output supplies recording. Pin the board to the physical mic by ID even if the system default mic becomes the virtual endpoint. Capturing the virtual return can feed the mix back into itself. Keep Windows playback and communications playback on headphones. [VB-Audio routing](https://vb-audio.com/Cable/) · [Windows endpoint IDs](https://learn.microsoft.com/en-us/windows/win32/coreaudio/endpoint-id-strings)

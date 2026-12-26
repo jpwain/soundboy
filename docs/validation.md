@@ -2,7 +2,7 @@
 
 [Overview](README.md) · [Route details](routing.md) · [Engine contract](design.md)
 
-**Peer confirmation and sustained testing are pending.** Start with the [PoC 2 user guide](../README.md). The local gate is a clear, isolated recording of the actual cable return. The integration gate is ordinary speech and a recognizable test sound at a consenting remote listener. Soundboy never manages a game's voice transmission. The no-code test below is an optional baseline for isolating a routing failure.
+**Peer confirmation and sustained testing are pending.** Start with the [PoC 2.1 user guide](../README.md). The local gate is a clear, isolated recording of the actual cable return. The integration gate is ordinary speech and a recognizable test sound at a consenting remote listener. Soundboy never manages a game's voice transmission. The no-code test below is an optional baseline for isolating a routing failure.
 
 ## PoC 1 · Standalone mixer
 
@@ -23,6 +23,14 @@ On 0.1.1 the tester confirmed speech and the gaming cow in Steam’s mic test us
 - Run the [LPD8 test](../README.md#test-your-akai-lpd8) while stopped. Test all eight pads and a knob, watching channel, note number, velocity and releases. Confirm that no sound starts. Switch pad modes and check that CC and Program Change appear without triggering.
 - Start live mixing and compare one button click, one shortcut and one pad hit several seconds apart. Compare source counts against mixer starts. Repeat in Steam’s test with Soundboy minimized, then with a TF2 peer using the ordinary talk key. Stop and confirm that only the monitor counts change on the next hit.
 - Test a device already in use, disconnect and rescan, two named inputs, selecting Off and closing the app. Confirm mic forwarding and the button remain usable without MIDI. Copy diagnostics before changing the port or clearing history.
+
+## PoC 2.1 · Local monitoring
+
+The PoC 2 field test observed channel 1 Note On and Note Off pairs across all eight LPD8 pads. The bottom row sent notes 36–39 and the top row sent 40–43, left to right. The final screenshot showed 22 live MIDI triggers and 22 mixer starts. This confirms event dispatch through the mixer. Local monitoring and the game peer path still need a hardware test.
+
+- Disable Windows Listen and Steam mic playback. Speak with Soundboy running. Expect input and mix activity, no local speech and no local meter activity. Trigger each built-in and a WAV using a pad or button. Check the effect once on headphones and on a separate cable recording.
+- While playing, adjust local volume and disable monitoring. The cable level must stay constant. Set FX to cable to mute and restore monitoring. On a new hit, expect locally audible effects and only speech on the cable.
+- Verify that **Record & play back 5 seconds** produces no live headphone cue, followed by one replay of the mic and effect. Test rapid retriggers, stop, changing the headphone format and unplugging the monitor device while live. Verify that a monitor-only failure leaves the cable running.
 
 ## Gate A · No-code route test
 

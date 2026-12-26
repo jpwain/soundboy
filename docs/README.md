@@ -1,12 +1,12 @@
 # Windows 11 MIDI soundboard · Phase 0 research
 
-Research snapshot · 25 December 2026 · Windows 11 desktop · Updated for [PoC 2](../README.md). First field observations are in the [test log](validation.md#poc-1--standalone-mixer).
+Research snapshot · 25 December 2026 · Windows 11 desktop · Updated for [PoC 2.1](../README.md). First field observations are in the [test log](validation.md#poc-1--standalone-mixer).
 
 ## Decisions for the first executable
 
-Soundboy supplies a microphone signal. It mixes a physical mic and a selected sound into VB-CABLE. Steam, TF2 and other consumers control transmission, including push-to-talk. Soundboy never inspects talk keys, automates bindings, hooks a game or changes system defaults. The local verification test captures the actual cable return for five seconds in memory, stops forwarding and plays it back once. There is no continuous mic monitoring. Stopping or crashing ends forwarding.
+Soundboy supplies a microphone signal. It mixes a physical mic and a selected sound into VB-CABLE. Steam, TF2 and other consumers control transmission, including push-to-talk. Soundboy never inspects talk keys, automates bindings, hooks a game or changes system defaults. The local verification test captures the actual cable return for five seconds in memory, stops forwarding and plays it back once. Live local monitoring plays effects only on the selected headphones with independent gain. Stopping or crashing ends forwarding.
 
-Deploy one Windows 11 x64 EXE built with C++20, CMake, MSVC and GitHub Actions. Install VB-CABLE separately. Test Steam's input selector first and confirm the result independently in TF2. PoC 2 monitors one MIDI input and triggers one selected WAV or embedded clip from any pad. Sample banks, polyphony and repeat are later work. The sections below retain the wider V1 research.
+Deploy one Windows 11 x64 EXE built with C++20, CMake, MSVC and GitHub Actions. Install VB-CABLE separately. Test Steam's input selector first and confirm the result independently in TF2. PoC 2.1 monitors one MIDI input and triggers one selected WAV or embedded clip from any pad. Sample banks, polyphony and repeat are later work. The sections below retain the wider V1 research.
 
 ## Decision in brief
 
@@ -40,7 +40,7 @@ The distinction that drives the design is who owns the recording endpoint. WASAP
 | Priority | Unknown | Why it matters and how to resolve it |
 |---|---|---|
 | 1 | Exact Windows build, sound interface, TF2 build/server, acceptable default-device changes | Inventory before testing. Try Steam input selection first, then isolate Windows roles. System-wide capture changes can affect other apps. |
-| 2 | Will the PoC exit behavior and lack of a continuous local cue work for V1? | An in-app mix stops on exit. A local cue adds another sink and possibly another clock. Default to no monitoring, evaluate an external mixer for continuity. |
+| 2 | Are the local cue delay and exit behavior acceptable? | Test cue timing with the target headphones. Mic forwarding ends on exit. Evaluate an external mixer if continuity is required. |
 | 3 | Akai LPD8 firmware, preset, pad release and knob encoding | Record a small MIDI trace before promising hold or absolute knob behavior. A controller that sends only brief pulses needs reconfiguration. |
 | 4 | Tempo source, repeat phase, overlap, acceptable perceived delay and clip sizes | Start with the explicit defaults in the design. Compare with the player's expectations using blind A/B tests and representative files. |
 | 5 | Personal use, public binaries, commercial distribution or open source | Determine before licensing a framework or bundling anything. A free download and redistribution rights are separate questions. |
