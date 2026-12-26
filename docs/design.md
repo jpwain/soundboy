@@ -17,6 +17,9 @@ The behaviors below are proposals unless identified as documented. Keep four int
 
 **Proposed adapter.** Open only the selected port. At entry sample QueryPerformanceCounter (QPC). Copy fixed-size short events into a bounded queue without file access, allocation, UI calls or reentrant port operations. Retain raw timestamps for diagnosis, including wrap and restarts. Use arrival QPC for local latency measurement. Ignore unrelated real-time, aftertouch and SysEx traffic. Never assume that a callback's arrival time is the physical strike time.
 
+> [!NOTE]
+> WinMM driver timestamps are milliseconds from `midiInStart`. They cannot resolve the proposed 10 ms p99 submit gate more tightly than about 1 ms, and USB/MIDI 1.0 already bunches events. Use arrival QPC as specified, and treat the driver stamp as diagnostic only. Also record whether Windows MIDI Services multi-client mode lets the Akai editor stay open; classic WinMM often cannot share a port.
+
 - Learn by port, channel, message kind and note or controller number. Show raw values, identify conflicting assignments and offer replace/cancel. Validate by pressing, holding and releasing each pad, then slowly turning each knob end to end. Keep the Learn dialog from transmitting test hits.
 - Normalize Note On with velocity zero to release. Accept explicit Note Off. A fresh nonzero Note On retriggers even on the same pitch and resets that pad's phase. Release prevents future repeats while an existing one-shot finishes. Handle All Notes Off, All Sound Off, device removal and panic. [MIDI Association message summary](https://midi.org/summary-of-midi-1-0-messages)
 - Bind one absolute CC to global roll and offer slot gains or sample master for other knobs. Leave extras unassigned until learned. If knobs send relative deltas, identify the actual encoding before integrating to a clamped 0–127 value. Prefer a controller preset with absolute CC. Do not interpret a stream of delta values as abrupt changes in rate.
@@ -36,6 +39,11 @@ A note division needs a tempo. Start with an editable local BPM, 120 by default,
 | 77–101 | 1/32 | 8 | 62.5 ms | 3,000 |
 | 102–127 | 1/64 | 16 | 31.25 ms | 1,500 |
 
+> [!CAUTION]
+> The arithmetic in this table is consistent. The musical target may not survive TF2. Steam Voice uses 20 ms-class frames, a published 100 ms default `voice_buffer_ms`, and a likely 24 kHz encode. A 31.25 ms click train can arrive as a smear even if the local scheduler is sample-accurate. Keep 1/64 as a stress test. Do not treat it as a V1 listening requirement until a peer has heard it.
+>
+> Eight held pads at 1/64 is 256 starts/s, as the polyphony section says. That is a soak load, not a TF2 use case. Spoken clips at that rate will steal themselves into noise long before CPU is interesting.
+
 **Timing model.** Render owns a monotonically increasing 64-bit frame index within a stream generation. For denominator D, the ideal interval is `Fs × 60 × 4 / (BPM × D)` frames. Accumulate fractional phase at high precision. Emit when phase crosses one, retain the excess and split the current block at that frame. Repeatedly rounding a fractional interval creates cumulative error. With 128-frame blocks, a repeat at frame 1,500 belongs at offset 92 of the block starting at 1,408. A timer or block-start-only retrigger would move it.
 
 1. Admit live hits at the earliest writable frame. For timed input convert a calibrated timestamp to a frame in the current generation. Clamp late events to the first writable frame and count lateness. Never move already submitted audio. Use half-open ranges so a boundary event runs once.
@@ -51,9 +59,15 @@ At 48 kHz, eight 10-second mono float clips need `8 × 10 × 48,000 × 4 = 15,36
 
 **Bounded polyphony.** Start with 32 active voices plus a small fixed reserve for short fades. Each trigger takes a free cursor over immutable PCM. Otherwise steal a quiet releasing voice, then the oldest tail from the most crowded slot. Protect fresh attacks when possible. Fade stolen tails over roughly 2–5 ms from the reserve. If exhausted, use a bounded de-click ramp and count it. Count steals separately from dropped triggers. An optional same-pad choke policy may be preferable for spoken clips.
 
+> [!NOTE]
+> For spoken clips, same-pad choke should be the default under discussion, not an optional extra. Overlapping copies of the same sentence are usually worse than a retrigger. Drum-like one-shots can keep overlap. Decide this with representative files before locking the 32-voice steal policy.
+
 At 120 BPM, eight held pads at 1/64 generate 256 starts/s. One-second tails would need roughly 256 concurrent voices for full overlap. A 32-voice pool could preserve only about 125 ms per voice under uniform stealing. Confirm the musical result and choose the cap using CPU traces. Eight slots do not bound polyphony.
 
 Mix with configurable gains and headroom. Begin with conservative sample levels, a separately metered mic and a bounded zero-lookahead peak guard. Count guard engagement and clips. Reduce gain if sustained attenuation or distortion masks speech. A hard clamp is a final safety measure. Avoid automatic normalization, noise suppression and lookahead latency in the first test.
+
+> [!CAUTION]
+> TF2/Steam Voice already applies its own gain and gating. A local peak guard that holds samples just below clip can still arrive distorted or pumped after `voice_maxgain`. Gate A/B listening should include the in-game Test Microphone path and a remote peer, not only the cable meter. Also decide whether the player hears the program locally. Without a cue, a missed PTT or a stolen default device looks like a dead pad.
 
 **V2 only.** Preserve a fractional source cursor per voice. A future bipolar mapping can use a dead zone at 63–64 and scale each half to a chosen semitone range. Draw a bounded random semitone offset independently per start, including repeats. For rate-based pitch the playback increment is `2^((base + random)/12)` for rate-matched PCM. This changes duration and requires anti-alias filtering, particularly upward. Confirm whether tails must track live changes and whether duration must be preserved before adding time stretching. Keep this separate from mic clock correction.
 
@@ -64,8 +78,16 @@ Mix with configurable gains and headroom. Begin with conservative sample levels,
 - Publish a fully prepared immutable bank at a block boundary. Active voices retain their generation until completion. Acknowledge retirement to the loader only after the last cursor is gone. Free old buffers there. Bound outstanding generations and defer further loads on the UI side. Avoid final reference destruction on audio threads.
 - Preallocate frames, resampler state and trace rings. No disk reads, decoder creation, locks on shared UI state, heap growth, logging, synchronous window messages or per-hit threads on the deadline path. Count failures in memory and drain asynchronously. [PortAudio callback guidance](https://www.portaudio.com/docs/v19-doxydocs/writing_a_callback.html)
 
+> [!NOTE]
+> These lifetime rules are appropriate for a shipping engine. They are heavier than Gate B needs. A first probe can use a simpler single-threaded loop if it still measures the same boundaries. Do not let the production threading model delay the route test.
+>
+> miniaudio’s linear resampler is a candidate for offline decode, and a weaker candidate for live mic drift correction. In 0.11.26 the ratio setter quantizes with a 1,000,000 denominator; the quality limit is linear interpolation, not that quantization. Keep sample playback off the mic converter.
+
 ## Plain Windows configuration
 
 Use a modeless native dialog. Each of eight rows has file picker, mapped note, Learn, level and readiness status. A second group holds MIDI port, CC assignments, BPM, physical mic, cable playback, mic level and arm/mute. Show the expected game recording device in read-only text and expose a panic button. Accessible labels, keyboard navigation and plain error text matter more than animated meters. A notification-area menu offers show, mute, stop samples and exit. Distinguish hiding from quitting and show when the board is routing speech. No service, network calls, telemetry, account, ads or automatic startup required. [Windows controls](https://learn.microsoft.com/en-us/windows/win32/controls/individual-control-info) · [Notification area](https://learn.microsoft.com/en-us/windows/win32/shell/notification-area)
+
+> [!IMPORTANT]
+> The dialog currently assumes the user can point TF2 at a named recording device. If Gate A shows that TF2 only follows the Windows default, the UI must say that plainly, show the current default, and refuse to imply that selecting CABLE Input in this app is enough. Also show whether speech will die on exit. Those two facts matter more than Learn polish.
 
 Store a versioned user file under `%LOCALAPPDATA%\MidiSoundboard`. A small UTF-8 JSON document via an existing checked parser is sufficient. Include device identity hints, stable endpoint IDs, paths, gains, channel/note and CC assignments, tempo and approved timing preferences. Start unarmed with roll off. Never persist live pad state. Validate and migrate known schemas, preserve unknown newer files and allow read-only recovery. Write a same-directory temporary file, flush, close and replace with backup. Handle first creation separately, prevent conflicting writers and test interrupted saves. Missing samples disable only their rows. Moving a device must never retarget a live mic silently. [Known folders](https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid) · [ReplaceFileW and its failure modes](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew)

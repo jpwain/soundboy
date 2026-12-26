@@ -8,10 +8,39 @@
 
 **Kit.** Target Windows 11 machine, real headset or mic, headphones, a vendor cable or isolated interface loopback, a player and recorder with explicit endpoint selection, short nonmusical click tests and a consenting second client in a private TF2 session with voice enabled. Use moderate levels. Do not record other players or publish test audio.
 
+> [!WARNING]
+> This protocol is the right first experiment, and it currently assumes too much about TF2. Before installing anything, record:
+>
+> - Windows edition and build, including whether this is 24H2 leftover or 25H2/26H2
+> - `tf_win64.exe` versus 32-bit `tf.exe`
+> - whether Options → Voice or the console can select an input device
+> - current Default Device **and** Default Communication Device
+> - exclusive-mode checkboxes
+> - Memory Integrity state
+> - server `sv_voicecodec` if visible, and client `voice_buffer_ms`
+>
+> If TF2 cannot select CABLE Output, the matrix’s “Game only” row is expected to fail. That failure is a result, not a setup mistake.
+
 1. Record OS build, audio driver versions, hardware and game/server version. Photograph or note current playback, recording and communications defaults, mic Listen state, levels, enhancements, Steam settings and game binds. Establish that ordinary speech works through the physical mic with push-to-talk. Check for voice restrictions or a muted player before blaming routing.
 2. If available try dedicated interface loopback. Otherwise install the approved cable per vendor instructions, reboot and recheck defaults. Keep playback on headphones. Send a distinctive click sequence to **CABLE Input** and explicitly record **CABLE Output**. Verify that unrelated playback on headphones is absent. Record formats, cable status and gain. A signal meter alone is insufficient.
 3. For this experiment only, forward the physical mic through Windows Listen to that same playback endpoint, or use an existing mixer with a dedicated bus. Verify speech only, clicks only, both together and silence. Never route the cable's own recording side back to its input. If Listen is unavailable, an existing mixer can copy mic input to the chosen cable playback device. Label that path in the result.
+
+> [!NOTE]
+> Listen-to-device delay of tens to more than 100 ms is commonly reported. The dossier is right that Listen delay does not disqualify a later app-owned mix. Label the Listen path, and do not use its delay as the cable-floor number.
+
 4. Run the matrix below with speech and clicks clearly distinguishable. Use the game's normal talk bind. Test an already-held key, simultaneous press/hit, and release near the sample tail. Check quiet and loud attacks, long speech, roll-like bursts, clipping, silence gating, voice attenuation and whether the first hit or tail is cut off. Use Steam Chat's test separately. Confirm the signal remotely and repeat after relaunch.
+
+> [!IMPORTANT]
+> Add these Gate A checks; they are cheap and can invalidate the later design:
+>
+> 1. Left-only, right-only, and dual-mono clicks into the cable.
+> 2. TF2 already running, then change the Windows default, then try `snd_restart`.
+> 3. Windows 11 per-app input selection for TF2, if the volume mixer offers it.
+> 4. Peer listen to a bright click and a spoken clip, not only “was something heard.”
+> 5. Hold PTT for a 2 s clip versus releasing at 200 ms.
+> 6. `voice_loopback 1` as a local diagnostic only; restore it afterwards.
+> 7. Discord or Steam Chat left on the physical mic while TF2 is pointed at the cable, if that split is a product requirement.
+
 5. Restore Listen and default devices, Steam and game settings, gains and enhancements. Stop all forwarding and verify clean direct speech again. Before testing the app mix, explicitly check that the earlier Listen path is off. A second copy of speech creates echo and invalidates mute and delay tests.
 
 ### Isolate device selection
@@ -28,13 +57,22 @@ Let P mean physical mic and V mean the virtual recording endpoint. Each row is a
 | Both roles | V | V | Default | Default | Is there a workable default route? |
 | Conflict | V | V | P | Default | Can Steam override those defaults? |
 
+> [!CAUTION]
+> Keep this matrix. Change the interpretation rule: if “Game only” cannot even be configured, write **no in-game selector** and continue. Do not spend Gate A trying to invent a TF2 device picker. The likely least-invasive success, based on public player reports, is “Recording role” or “Both roles,” both of which change system defaults. If that is the only working row, stop and decide whether that invasiveness is acceptable before Gate B.
+
 Repeat promising rows with TF2 already running, after a TF2 restart, then after a Steam restart if needed. For ambiguous results, turn off Listen and deliberately send only the click to V and speech to P. Then restore the combined path. Record the **least invasive reproducible selection** and whether each change survives restart. A click at a local meter but silence at the peer localizes the next investigation to selection, PTT, gating or the game path.
 
 **Pass** when the remote client hears both sources once and unrelated playback never enters the route. Reject a route with unavoidable leakage or unacceptable setup. If no row works, reproduce in a normal recording app and compare a second existing endpoint. If TF2 still cannot use it, stop before building the engine. Listen delay by itself does not disqualify app-owned mixing.
 
+> [!WARNING]
+> “Hears both sources once” is too weak a pass. A route can pass that sentence and still be unusable if the peer hears a gated, left-only, or badly clipped version, or if PTT release always eats the sample. Add a listening fail: unintelligible speech, missing attacks, or a required global default change that the owner rejects.
+
 ## Gate B · One narrow future probe
 
 Only after A passes, budget one short experiment on one PC. No settings app, installer, MIDI learn, pitch, library browser, managed/native shootout or driver work. Use explicit endpoint IDs, one fixed tempo, one predecoded mono PCM click, one note and one absolute CC. Trace locally to a bounded memory buffer. A secure mute and stop control is required even for testing.
+
+> [!IMPORTANT]
+> Gate B should not start until the owner has accepted the Gate A invasiveness result, the PTT-hold rule, and whether speech must survive board exit. If speech must survive exit, Gate B’s first probe should be render-only into Voicemeeter or equivalent, not a custom mic clock loop.
 
 1. **Cable floor.** Render timestamped isolated clicks into the chosen output with the mic off. Record the virtual return separately. Measure default shared mode, then one legal shorter period and one conservative cable adjustment, changing one variable at a time. Keep the actual game connected when possible. If an extra recorder changes latency, report the observer effect and repeat game-only.
 2. **Speech.** Add one physical capture stream, bounded FIFO and adjustable resampler. Compare uncompensated fill slope briefly with correction enabled on the same hardware. Stop an uncorrected run before exhausting margin. Check at least 30 minutes of corrected operation including game load. Compare an injected mic transient with direct capture.
@@ -70,6 +108,9 @@ These are **provisional engineering targets**, chosen to make the first comparis
 | Reliability | Zero unintended steady-state underruns, overflows, discontinuities, audible gaps, stuck pads or leaks in a two-hour gaming soak. No monotonic growth of queued speech, committed memory or handles | Correlate incident times with queue and OS traces. Repeat at a safer period. |
 | Resource consumption | Initially aim for <1% of one logical core when disarmed, <5% while armed with ordinary speech and hits, <15% at maximum roll stress. Target <100 MiB private bytes with the 14.65 MiB reference bank. Render work p99 <50% of the effective period | Include driver/mixer costs, optimize allocation and voice cap, compare with game-only baseline. |
 | Game impact and listener quality | Initially seek <2% degradation in p99 game frame time across paired runs beyond measured baseline variation. Peer hears understandable speech and distinct short attacks. No universal network threshold | Repeat if variation masks the effect. Compare voice-only baseline and app-off game runs. Reject routes that cannot preserve intelligibility. |
+
+> [!CAUTION]
+> These local gates are useful falsifiers and poor product goals. Default shared WASAPI is often ~10 ms per period, so a 10 ms p99 submit target can fail on the baseline period even when TF2 still feels fine. TF2’s published 100 ms voice buffer can dominate the peer. Keep the local numbers as engineering diagnostics. Make the first product gate a remote listening comparison against ordinary speech, with PTT held.
 
 ### Reproducible runs
 

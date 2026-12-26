@@ -13,6 +13,9 @@ First eliminate paths that cannot deliver an isolated game recording endpoint, r
 | C#/.NET, WinForms, NAudio | Productive MIDI, device and UI APIs. Test GC pauses, JIT warmup, allocations and provider locking during active UI work. Low-latency GC modes still allow collections. [GC latency](https://learn.microsoft.com/en-us/dotnet/standard/garbage-collection/latency) | Easiest conventional dialog and persistence. Framework-dependent installs need a runtime, self-contained packages bring their own servicing cost. [WinForms](https://learn.microsoft.com/en-us/dotnet/desktop/winforms/overview) · [Deployment](https://learn.microsoft.com/en-us/dotnet/core/deploying/) | Strong alternative if development speed matters and tail latency and footprint pass. Use native audio plus managed UI only if isolated benefits justify two toolchains and a stable interop ABI. |
 | C with Win32 and miniaudio | Similar endpoint access to C++. Small dependency surface. Explicit cleanup, validation and error unwinding require care. | Straightforward to package. More bookkeeping around endpoint lifetimes, variants and changes of bank. | Viable for an experienced C maintainer. A scripting or web UI adds a runtime with little benefit for eight rows. |
 
+> [!NOTE]
+> Contrarian: Gate B is a measurement probe, not the product. If the people doing the first Windows tests are faster in C# or Rust, a throwaway probe in that language is cheaper than standing up a Win32 audio engine. Keep the C++ recommendation for the later product only if the probe’s tail latency actually fails. The table already allows that; the “first experiment” cell still leans C++ without a stated team constraint.
+
 A framework can reduce code, particularly if targeting multiple OSes or hosting plug-ins. Neither is in scope. A platform-specific solution is worthwhile only where it exposes controls needed for measurement and safe operation.
 
 ## MIDI choices
@@ -24,7 +27,13 @@ A framework can reduce code, particularly if targeting multiple OSes or hosting 
 | [RtMidi 6.0.0](https://github.com/thestk/rtmidi/blob/6.0.0/RtMidi.cpp#L2692-L2785) | Windows backend uses WinMM, converts millisecond timestamps to deltas, collects bytes in a vector and offers callback or queue. [Permissive MIT-style notice](https://github.com/thestk/rtmidi/blob/6.0.0/RtMidi.cpp#L11-L34). | Useful portable adapter. No inherent timing upgrade here. Inspect allocations and queue overflow before adopting. |
 | [Windows MIDI Services](https://microsoft.github.io/MIDI/) | Updated systems can route legacy WinMM and WinRT MIDI 1.0 through the service, including multi-client support. Direct Midi2 offers service timestamps and scheduling. [Clock](https://microsoft.github.io/MIDI/sdk-reference/MidiClock/) | WinMM can benefit without requiring the new app API. Consider direct access if device identity, sharing or timing fails. Outbound MIDI scheduling would not schedule the app's PCM. |
 
+> [!WARNING]
+> The RtMidi 6.0.0 citation is directionally right and incomplete. `MidiInWinMM::midiInputCallback` returns immediately unless the status is `MIM_DATA`, `MIM_LONGDATA`, or `MIM_LONGERROR`. It does **not** handle `MIM_MOREDATA`. The design’s own WinMM rule says to treat `MIM_MOREDATA` as data. Adopting RtMidi unchanged would drop those messages under load. Also, the callback `push_back`s into a reused `std::vector`, which is the allocation the table already tells us to inspect.
+
 **Deployment trap.** Windows 11 alone does not identify one MIDI environment. Microsoft specifies 25H2 or later for `Windows.Devices.Midi2` and documents a different 24H2 situation. Record build, updates, legacy mode and USB driver. The in-box service and app SDK have different rollout schedules. [Minimum requirements](https://microsoft.github.io/MIDI/kb/minimum-requirements/) · [Rollout announcement](https://blogs.windows.com/windowsexperience/2026/02/17/making-music-with-midi-just-got-a-real-boost-in-windows-11/)
+
+> [!IMPORTANT]
+> As of this review date, Windows 11 24H2 Home and Pro are already past end of updates (13 October 2026). 24H2 Enterprise/Education remain supported until October 2027, still without the Midi2 API. Current shipping consumer builds are 25H2 and 26H2. Inventory should record the exact build, and WinMM remains the right baseline. Do not take a preview MIDI SDK dependency for V1.
 
 The reviewed [Preview 17 release](https://github.com/microsoft/MIDI/releases/tag/inbox-preview-17) directs developers to Preview 15 NuGet, not the Tools DLL. The [go-live terms](https://github.com/microsoft/MIDI/releases/tag/inbox-preview-11) include OS limits, preview disclosure, updates, eventual removal, reporting and customer communication. Check current terms again before distribution. The [repository MIT license](https://github.com/microsoft/MIDI/blob/main/LICENSE) alone does not settle shipping preview binaries. No SDK package, MIDI utilities or additional service is needed by the proposed WinMM client.
 
@@ -42,6 +51,15 @@ Versions below identify code inspected, not mandatory pins. A versioned implemen
 | BASS + BASSmix + BASSWASAPI | Mature binary components for [sample playback](https://www.un4seen.com/bass.html), [mixing](https://www.un4seen.com/doc/bassmix/BASS_Mixer_StreamCreate.html) and [event-driven WASAPI](https://www.un4seen.com/doc/basswasapi/BASS_WASAPI_Init.html). Still need MIDI, drift policy and roll scheduling. | [Proprietary terms](https://www.un4seen.com/doc/bass/bass.html) permit qualifying noncommercial use. Commercial use needs licensing. Check all add-ons, architecture and redistribution separately. Useful if binary dependencies and reduced internal visibility are acceptable. |
 | Windows Media Foundation + XAudio2 | [Source Reader](https://learn.microsoft.com/en-us/windows/win32/medfound/tutorial--decoding-audio) can decode offline. [Formats](https://learn.microsoft.com/en-us/windows/win32/medfound/supported-media-formats-in-media-foundation) include MP3 and WAV. [XAudio2 voices](https://learn.microsoft.com/en-us/windows/win32/xaudio2/xaudio2-voices) cover playback and submixes. | OS components reduce bundled code. Verify [Windows N features](https://support.microsoft.com/en-us/windows/experience/platform-variants/media-feature-pack-for-windows-n). Source Reader is a decoder alternative. A second render engine complicates mic injection, frame timing and clock ownership. |
 
+> [!WARNING]
+> The miniaudio **behavior** claims are mostly true for the 0.11.26 tag, but the **line citations are wrong**. In that file:
+>
+> - L23989–L24050 is endpoint-notification registration and `GetCurrentPadding`, not the IAudioClient3 probe. The low-latency shared-mode path is around L23461–L23520.
+> - L53895–L53933 is channel-map shuffle logic, not the linear resampler. `ma_linear_resampler_set_rate_ratio` and the 1,000,000 denominator are around L53069–L53091.
+> - L53273–L53333 is the linear backend vtable, including `set_rate`. The actual timer/filter rebuild on rate change is nearer L52490–L52503.
+>
+> Recheck every tagged line citation before treating this table as source evidence. Also: miniaudio disables IAudioClient3 low-latency shared mode when `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM` is in play. If the device layer is used later, pin the cable and client to the mix format or set `wasapi.noAutoConvertSRC` and own the SRC.
+
 ## Prior art and transferable decisions
 
 | Product or source | What the evidence shows | Takeaway |
@@ -52,9 +70,16 @@ Versions below identify code inspected, not mandatory pins. A versioned implemen
 | Ableton Live 12 and Push 2, DAW/sampler workflow | [Drum Rack](https://www.ableton.com/en/live-manual/12/instrument-drum-and-effect-racks/) maps receiving notes and choke groups. [Push repeat](https://www.ableton.com/en/live-manual/12/using-push-2/) turns a hold into a regular series of notes. | Distinguish trigger mapping, mutual exclusion and held repetition. Make a deliberate phase choice for live rate changes. No need for a DAW host. |
 | OBS Studio 31.0.0, capture | [WASAPI source](https://github.com/obsproject/obs-studio/blob/31.0.0/plugins/win-wasapi/win-wasapi.cpp#L914-L1022) has a reconnect path, drains packets and handles silent buffers and timestamp errors. | Include those cases in tests. Preallocate silence for this tighter path. [GPL source](https://github.com/obsproject/obs-studio/blob/31.0.0/COPYING) is reference only. |
 
+> [!NOTE]
+> Soundpad’s public setup docs are more specific than “installation on the recording device.” They tell users to keep the voice app on the **same physical recording device**, because Soundpad mixes into that device. That is the UX TF2 players already expect if TF2 has no cable picker. Use Soundpad as a listening and setup benchmark on the target PC **before** deciding that a virtual cable is acceptable. Do not copy its driver.
+
 ## Distribution checklist
 
 1. **First build inventory.** Windows SDK system APIs and normal runtime prerequisites, miniaudio with unused layers disabled, and optionally [nlohmann/json under MIT](https://github.com/nlohmann/json/blob/v3.12.0/LICENSE.MIT) confined to configuration. No DAW, plug-in host, embedded web runtime, bundled MIDI tools or custom background service. Keep an inventory of exact commits, enabled codecs, compiler runtime and embedded notices. Recheck fixes before choosing release pins, especially for file parsers.
 2. **Cable terms.** [VB-Audio's rules](https://vb-audio.com/Services/licensing.htm) allow the unchanged base cable package alongside an app subject to the donationware conditions. Identify VB-Audio, its origin at [vb-cable.com](https://vb-cable.com/) and the opportunity to contribute. Professional deployments where users cannot identify or support it may require licenses per deployment. Standard/Banana have their own rules. Prefer a user-managed install. VAC has [separate distribution restrictions](https://vac.muzychenko.net/en/manual/distrib.htm) and [home/business licensing](https://vac.muzychenko.net/en/purchase.htm).
+
+> [!NOTE]
+> The VB-CABLE donationware summary matches the current licensing page, including silent install **as is** if the user can still identify VB-CABLE and donate. User-managed install remains the safer experiment default. Record the exact pack URL and date; Pack 46 is the current Windows download as of this review.
+
 3. **If changing stacks**, record direct and transitive terms. Examples include [windows-rs MIT option](https://github.com/microsoft/windows-rs/blob/master/license-mit), [CPAL Apache-2.0](https://github.com/RustAudio/cpal/blob/master/Cargo.toml), [midir MIT](https://github.com/Boddlnagg/midir/blob/master/Cargo.toml) and the chosen .NET runtime and NuGet packages. Retain required notices and disclaimers. Confirm binary redistribution separately from permission to read source.
 4. **Release review.** Decide distribution model before copying any copyleft code or committing to commercial terms. Review upstream changes, security notices, package signatures, supported architectures and sample rights. Ship no third-party sound pack by default. Check offline behavior of the whole chosen route. Vendor licensing pages do not establish absence of network activity. This is engineering triage, not legal clearance.
