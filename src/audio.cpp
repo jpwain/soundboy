@@ -5,8 +5,11 @@
 #include <ks.h>
 #include <ksmedia.h>
 #include <avrt.h>
-#include <functiondiscoverykeys_devpkey.h>
+#include <initguid.h>
 #include <mmdeviceapi.h>
+#include <propsys.h>
+#include <propkeydef.h>
+#include <functiondiscoverykeys_devpkey.h>
 #include <wrl/client.h>
 
 #include <algorithm>
