@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -29,8 +30,16 @@ struct Route {
 
 enum class Phase { opening, live, recording, playback, done, failed };
 
+struct Clip;
+
+struct PeakMeter {
+    std::atomic<float> recent{}, maximum{};
+    void observe(float level);
+};
+
 struct Stats {
-    std::atomic<unsigned> micPeak{}, mixPeak{}, queued{}, target{}, milliseconds{};
+    PeakMeter mic, mix, test, cable;
+    std::atomic<unsigned> queued{}, target{}, milliseconds{};
     std::atomic<int> ppm{};
     std::atomic<uint64_t> underruns{}, overflows{}, gaps{}, limited{}, emptyRenders{};
     std::atomic<uint64_t> calls{}, totalUs{}, worstUs{}, triggerUs{}, triggers{};
@@ -38,7 +47,7 @@ struct Stats {
 
 class Session {
 public:
-    Session(Route route, bool verify, unsigned micVol, unsigned soundVol);
+    Session(Route route, bool verify, int micDb, int soundDb, std::shared_ptr<const Clip> clip);
     ~Session();
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
@@ -49,7 +58,7 @@ public:
     const Route route;
     const bool verify;
     Stats stats;
-    std::atomic<unsigned> micGain, testGain;
+    std::atomic<int> micGain, testGain;
     std::atomic<Phase> phase{Phase::opening};
     std::wstring failure; // only read after failed is published
 
@@ -57,6 +66,7 @@ private:
     void worker();
     void run();
     void describe(std::wstring line);
+    std::shared_ptr<const Clip> clip_;
     HANDLE cancel_;
     std::thread thread_;
     std::atomic<int64_t> triggerTick_{};

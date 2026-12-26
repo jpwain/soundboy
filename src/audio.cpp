@@ -1,5 +1,6 @@
 #include "audio.hpp"
 #include "mixer.hpp"
+#include "clip.hpp"
 
 #include <audioclient.h>
 #include "format.hpp"
@@ -212,8 +213,12 @@ public:
     }
 };
 
-unsigned percent(float level) {
-    return unsigned(std::clamp(level * 100, 0.f, 100.f));
+std::wstring levelText(float peak) {
+    return peak > 0 ? std::to_wstring(peakDb(peak)) + L" dBFS" : L"silent";
+}
+
+std::wstring gainText(int db) {
+    return db <= muteDb ? L"mute" : std::to_wstring(db) + L" dB";
 }
 
 void replay(IMMDeviceEnumerator* devices, const Endpoint& headphones, std::vector<float>& clip,
@@ -249,8 +254,15 @@ Devices enumerate() {
             defaultId(devices.Get(), eRender, eConsole)};
 }
 
-Session::Session(Route selection, bool record, unsigned micVol, unsigned soundVol)
-    : route(std::move(selection)), verify(record), micGain(micVol), testGain(soundVol),
+void PeakMeter::observe(float level) {
+    // The UI exchanges recent for zero on every tick, independently of the session maximum.
+    float previous = recent.load(std::memory_order_relaxed);
+    while (previous < level && !recent.compare_exchange_weak(previous, level, std::memory_order_relaxed)) {}
+    if (level > maximum.load(std::memory_order_relaxed)) maximum.store(level, std::memory_order_relaxed);
+}
+
+Session::Session(Route selection, bool record, int micDb, int soundDb, std::shared_ptr<const Clip> clip)
+    : route(std::move(selection)), verify(record), micGain(micDb), testGain(soundDb), clip_(std::move(clip)),
       cancel_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
     if (!cancel_) check(HRESULT_FROM_WIN32(GetLastError()), L"Stop event");
     try { thread_ = std::thread(&Session::worker, this); }
@@ -330,7 +342,11 @@ void Session::run() {
             unsigned(std::ceil(double(output.period) * mic.format.rate / rate)) + mic.period);
         stats.target = target;
         MicBridge bridge(mic.format.rate, rate, target);
-        Mixer mixer(rate);
+        if (!clip_) throw std::wstring(L"Choose a WAV file.");
+        Mixer mixer(convertRecording(clip_->samples, clip_->rate, rate));
+        describe(L"Test sound: " + std::to_wstring(clip_->rate) + L" Hz, "
+                 + std::to_wstring(clip_->samples.size() * 1000 / clip_->rate) + L" ms"
+                 + (clip_->truncated ? L" (first ten seconds)" : L"") + L"\r\n");
         size_t saved = 0;
         bool haveMic = false, automaticHit = verify;
         HANDLE waits[] = {cancel_, output.event(), mic.event(), cable ? cable->event() : nullptr};
@@ -356,7 +372,7 @@ void Session::run() {
                         bridge.discontinuity();
                     }
                     haveMic = true;
-                    stats.micPeak = percent(peak(data));
+                    stats.mic.observe(peak(data));
                     bridge.push(data);
                 })) lastMic = begin;
             }
@@ -372,8 +388,8 @@ void Session::run() {
                         automaticHit = false;
                         ++stats.triggers;
                     }
-                    mixer.process(block, micGain.load() / 100.f, testGain.load() / 100.f);
-                    stats.mixPeak = percent(peak(block));
+                    stats.test.observe(mixer.process(block, gainFromDb(micGain), gainFromDb(testGain)));
+                    stats.mix.observe(peak(block));
                 });
                 if (written) {
                     const auto end = ticks();
@@ -395,6 +411,7 @@ void Session::run() {
                     if (gap && saved) ++stats.gaps;
                     const size_t n = std::min(data.size(), clip.size() - saved);
                     std::copy_n(data.begin(), n, clip.data() + saved);
+                    stats.cable.observe(peak(data.first(n)));
                     saved += n;
                     stats.milliseconds = unsigned(1000 * saved / clipRate);
                 })) lastReturn = begin;
@@ -407,7 +424,8 @@ void Session::run() {
     } // Release mic, cable reader and cable writer before opening headphones.
 
     if (verify && !cancelled()) {
-        stats.micPeak = stats.mixPeak = stats.milliseconds = 0;
+        stats.mic.recent = stats.mix.recent = 0;
+        stats.milliseconds = 0;
         phase = Phase::playback;
         replay(devices.Get(), route.headphones, clip, clipRate, cancel_, stats);
     }
@@ -423,7 +441,12 @@ std::wstring Session::diagnostics() {
         out << formats_;
     }
     const auto calls = stats.calls.load();
-    out << L"Gain mic/test (%): " << micGain << L"/" << testGain
+    out << L"Current gain mic/test: " << gainText(micGain) << L" / " << gainText(testGain)
+        << L"\r\nSession peaks (mic before gain / test after gain / output): "
+        << levelText(stats.mic.maximum) << L" / " << levelText(stats.test.maximum)
+        << L" / " << levelText(stats.mix.maximum);
+    if (verify) out << L"\r\nCable return peak: " << levelText(stats.cable.maximum);
+    out
         << L"\r\nMic queued after read / target before read (frames): " << stats.queued << L"/" << stats.target
         << L"\r\nRequested correction (ppm): " << stats.ppm
         << L"\r\nMic underflows/overflows: " << stats.underruns << L"/" << stats.overflows

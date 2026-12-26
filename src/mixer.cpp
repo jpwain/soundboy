@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
+#include <utility>
 #include <stdexcept>
 
 namespace soundboy {
@@ -13,24 +13,12 @@ float peak(std::span<const float> samples) {
     return result;
 }
 
-std::vector<float> testSignal(unsigned rate) {
-    // Two seconds of nonmusical test audio. Bright noise markers at both
-    // ends make missing attacks and truncated tails easy to identify.
-    std::vector<float> result(rate * 2);
-    uint32_t seed = 123;
-    for (size_t i = 0; i < result.size(); ++i) {
-        const double t = double(i) / rate;
-        seed = seed * 1664525u + 1013904223u;
-        const double noise = double(seed >> 8) / 8388608.0 - 1;
-        double burst = 0;
-        for (double start : {0., .15, 1., 1.88}) {
-            if (t >= start) burst += std::exp(-45 * (t - start));
-        }
-        const double envelope = std::min({1., t * 1000., (2 - t) * 50.});
-        result[i] = float(envelope * (.50 * burst * noise +
-                           .20 * std::sin(2 * std::numbers::pi * 640 * t)));
-    }
-    return result;
+float gainFromDb(int db) {
+    return db <= muteDb ? 0.f : std::pow(10.f, db / 20.f);
+}
+
+int peakDb(float amplitude) {
+    return amplitude > 0 ? int(std::lround(20 * std::log10(amplitude))) : -120;
 }
 
 static void check(ma_result result) {
@@ -153,13 +141,18 @@ void MicBridge::pull(std::span<float> dest) {
     if (!dest.empty()) last_ = dest.back();
 }
 
-void Mixer::process(std::span<float> mic, float micGain, float testGain) {
+Mixer::Mixer(std::vector<float> sound) : sound_(std::move(sound)) {}
+
+float Mixer::process(std::span<float> mic, float micGain, float testGain) {
+    float soundPeak = 0;
     for (float& v : mic) {
         const float test = cursor_ < sound_.size() ? sound_[cursor_++] : 0;
+        soundPeak = std::max(soundPeak, std::abs(test * testGain));
         const float sum = (std::isfinite(v) ? v : 0) * micGain + test * testGain;
         if (std::abs(sum) > .98f) ++limited;
         v = std::clamp(sum, -.98f, .98f);
     }
+    return soundPeak;
 }
 
 } // namespace soundboy

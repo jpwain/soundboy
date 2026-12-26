@@ -9,7 +9,9 @@
 namespace soundboy {
 
 float peak(std::span<const float> samples);
-std::vector<float> testSignal(unsigned rate);
+constexpr int muteDb = -37;
+float gainFromDb(int db);
+int peakDb(float amplitude);
 std::vector<float> convertRecording(std::span<const float> recording, unsigned from, unsigned to);
 
 class Resampler {
@@ -59,9 +61,9 @@ private:
 
 class Mixer {
 public:
-    explicit Mixer(unsigned rate) : sound_(testSignal(rate)) {}
+    explicit Mixer(std::vector<float> sound);
     void trigger() { cursor_ = 0; }
-    void process(std::span<float> mic, float micGain, float testGain);
+    float process(std::span<float> mic, float micGain, float testGain);
     uint64_t limited = 0;
 private:
     std::vector<float> sound_;

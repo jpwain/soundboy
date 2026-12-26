@@ -6,8 +6,8 @@
 #define ID_REFRESH 1005
 #define ID_MIC_GAIN 1006
 #define ID_TEST_GAIN 1007
-#define ID_MIC_PERCENT 1008
-#define ID_TEST_PERCENT 1009
+#define ID_MIC_DB 1008
+#define ID_TEST_DB 1009
 #define ID_MIC_METER 1010
 #define ID_MIX_METER 1011
 #define ID_START 1012
@@ -19,3 +19,14 @@
 #define ID_HELP 1018
 #define ID_HOTKEY 1019
 #define ID_DEFAULTS 1020
+#define ID_LOAD 1021
+#define ID_COW 1022
+#define ID_SOUND 1023
+#define ID_MUTE 1024
+#define ID_MIC_PEAK 1025
+#define ID_MIX_PEAK 1026
+#define ID_WARN 1027
+#define IDR_CHECK 2001
+#define ID_SHORTCUT 1028
+#define ID_CHECK 1029
+#define IDR_COW 2002

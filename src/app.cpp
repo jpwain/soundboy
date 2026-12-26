@@ -1,5 +1,9 @@
 #include "audio.hpp"
 #include "ids.h"
+#include "clip.hpp"
+#include "mixer.hpp"
+
+#include <commdlg.h>
 
 #include <commctrl.h>
 #include <objbase.h>
@@ -19,7 +23,23 @@ constexpr int shortcut = 1;
 constexpr wchar_t stoppedHelp[] =
     L"Select your mic and VB-CABLE. Start sends the mix to CABLE Output for any app using it. "
     L"Stopping or closing Soundboy ends mic forwarding.";
-constexpr wchar_t shortcutHelp[] = L"Ctrl + Alt + F8 when running";
+struct Shortcut {
+    const wchar_t* name;
+    UINT modifiers, key;
+};
+constexpr Shortcut keys[] = {
+    {L"F8", 0, VK_F8}, {L"Alt + S", MOD_ALT, 'S'}, {L"F4", 0, VK_F4},
+    {L"Num 0", 0, VK_NUMPAD0}, {L"Ctrl + Alt + F8", MOD_CONTROL | MOD_ALT, VK_F8},
+    {L"Button only", 0, 0}
+};
+
+Clip builtIn(int id) {
+    auto resource = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
+    auto handle = resource ? LoadResource(nullptr, resource) : nullptr;
+    auto bytes = handle ? static_cast<const std::byte*>(LockResource(handle)) : nullptr;
+    if (!bytes) throw std::runtime_error("Missing built-in sound.");
+    return decodeWav({bytes, SizeofResource(nullptr, resource)});
+}
 
 std::wstring label(const std::vector<Endpoint>& devices, const std::wstring& id) {
     for (const auto& d : devices) if (d.id == id) return d.name;
@@ -57,6 +77,10 @@ bool copyText(HWND owner, const std::wstring& text) {
 class Dialog {
     HWND window_{};
     Devices devices_;
+    std::shared_ptr<const Clip> sound_;
+    int soundId_ = ID_COW;
+    uint64_t lastLimited_ = 0;
+    unsigned warningTicks_ = 0;
     std::unique_ptr<Session> active_;
     std::wstring previous_, status_, help_;
     Phase shown_ = Phase::done;
@@ -74,15 +98,73 @@ class Dialog {
     LRESULT send(int id, UINT msg, WPARAM w = 0, LPARAM l = 0) const {
         return SendDlgItemMessageW(window_, id, msg, w, l);
     }
-    unsigned gain(int id) const { return unsigned(send(id, TBM_GETPOS)); }
+    const Shortcut& key() const {
+        const auto index = size_t(send(ID_SHORTCUT, CB_GETCURSEL));
+        return keys[index < std::size(keys) ? index : 0];
+    }
+    void chooseSound(int id) {
+        const bool custom = id == ID_LOAD;
+        if (active_) return;
+        try {
+            std::wstring label = id == ID_COW ? L"Gaming cow (3.5 s)" : L"Mic check (3.2 s)";
+            std::filesystem::path path;
+            if (custom) {
+                std::array<wchar_t, 32768> name{};
+                OPENFILENAMEW file{};
+                file.lStructSize = sizeof(file);
+                file.hwndOwner = window_;
+                file.lpstrFilter = L"WAV audio (*.wav)\0*.wav\0\0";
+                file.lpstrFile = name.data();
+                file.nMaxFile = DWORD(name.size());
+                file.lpstrTitle = L"Choose a test sound (first 10 seconds)";
+                file.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR |
+                             OFN_EXPLORER | OFN_DONTADDTORECENT;
+                if (!GetOpenFileNameW(&file)) {
+                    if (CommDlgExtendedError()) throw std::runtime_error("Cannot open the file picker.");
+                    return;
+                }
+                path = name.data();
+                label = path.filename().wstring();
+            }
+            auto next = std::make_shared<Clip>(custom ? loadWav(path) : builtIn(id == ID_COW ? IDR_COW : IDR_CHECK));
+            if (next->truncated) label = L"First 10 s  |  " + label;
+            sound_ = std::move(next);
+            soundId_ = id;
+            text(ID_SOUND, label);
+            guidance();
+        } catch (const std::exception& e) {
+            std::string message = e.what();
+            status(L"Could not load sound", std::wstring(message.begin(), message.end())
+                   + (sound_ ? L" Previous sound kept." : L" Choose another WAV."));
+        }
+    }
 
+    int gain(int id) const {
+        if (id == ID_MIC_GAIN && IsDlgButtonChecked(window_, ID_MUTE) == BST_CHECKED)
+            return muteDb;
+        return int(send(id, TBM_GETPOS)) + muteDb;
+    }
+    static std::wstring gainLabel(int db) {
+        if (db == muteDb) return L"Muted";
+        return (db > 0 ? L"+" : L"") + std::to_wstring(db) + L" dB";
+    }
+    void liveStatus() {
+        if (gain(ID_MIC_GAIN) == muteDb)
+            status(L"Running - mic muted", L"Only the test sound goes to the cable. "
+                   L"The input meter still shows your mic. Other apps using the physical mic can hear you.");
+        else
+            status(L"Running - mic forwarding", L"Any app using this cable can hear the mix. "
+                   L"Stop or Esc ends forwarding. Test with headphones at low volume.");
+    }
     void gains() {
         const auto m = gain(ID_MIC_GAIN), t = gain(ID_TEST_GAIN);
-        text(ID_MIC_PERCENT, std::to_wstring(m) + L"%");
-        text(ID_TEST_PERCENT, std::to_wstring(t) + L"%");
+        text(ID_MIC_DB, gainLabel(m));
+        text(ID_TEST_DB, gainLabel(t));
+        EnableWindow(GetDlgItem(window_, ID_MIC_GAIN), !IsDlgButtonChecked(window_, ID_MUTE));
         if (active_) {
             active_->micGain = m;
             active_->testGain = t;
+            if (shown_ == Phase::live) liveStatus();
         }
     }
 
@@ -120,9 +202,11 @@ class Dialog {
         const bool idle = !active_;
         const bool live = !idle && active_->phase == Phase::live && !active_->verify;
         const auto valid = [&](int id) { return send(id, CB_GETCURSEL) > 0; };
-        const bool ready = valid(ID_MIC) && valid(ID_OUTPUT);
-        for (int id : {ID_MIC, ID_OUTPUT, ID_RETURN, ID_PHONES, ID_REFRESH})
+        const bool ready = valid(ID_MIC) && valid(ID_OUTPUT) && sound_;
+        for (int id : {ID_MIC, ID_OUTPUT, ID_RETURN, ID_PHONES, ID_REFRESH, ID_LOAD, ID_SHORTCUT})
             EnableWindow(GetDlgItem(window_, id), idle);
+        EnableWindow(GetDlgItem(window_, ID_COW), idle && soundId_ != ID_COW);
+        EnableWindow(GetDlgItem(window_, ID_CHECK), idle && soundId_ != ID_CHECK);
         EnableWindow(GetDlgItem(window_, ID_START), idle && ready);
         EnableWindow(GetDlgItem(window_, ID_STOP), !idle);
         EnableWindow(GetDlgItem(window_, ID_TEST), live);
@@ -130,7 +214,9 @@ class Dialog {
                      live && valid(ID_PHONES) && valid(ID_RETURN));
     }
     void guidance() {
-        if (send(ID_OUTPUT, CB_GETCOUNT) < 2)
+        if (!sound_)
+            status(L"Test sound unavailable", L"Load a WAV to begin.");
+        else if (send(ID_OUTPUT, CB_GETCOUNT) < 2)
             status(L"VB-CABLE not found", L"Install the VB-Audio Virtual Cable driver separately, "
                 L"reboot and click Refresh. Check default playback and recording devices after setup.");
         else if (selected(ID_MIC).id.empty() || selected(ID_OUTPUT).id.empty())
@@ -164,7 +250,7 @@ class Dialog {
     void releaseKey() {
         if (registered_) UnregisterHotKey(window_, shortcut);
         registered_ = false;
-        text(ID_HOTKEY, shortcutHelp);
+        text(ID_HOTKEY, L"Shortcut");
     }
     void stop() {
         releaseKey();
@@ -175,6 +261,10 @@ class Dialog {
         }
         send(ID_MIC_METER, PBM_SETPOS);
         send(ID_MIX_METER, PBM_SETPOS);
+        text(ID_MIC_PEAK, L"-- dBFS");
+        text(ID_MIX_PEAK, L"-- dBFS");
+        text(ID_WARN, L"");
+        lastLimited_ = warningTicks_ = 0;
         shown_ = Phase::done;
         status(L"Stopped", stoppedHelp);
         buttons();
@@ -192,7 +282,7 @@ class Dialog {
         }
         try {
             active_ = std::make_unique<Session>(std::move(selection), verify,
-                                               gain(ID_MIC_GAIN), gain(ID_TEST_GAIN));
+                                               gain(ID_MIC_GAIN), gain(ID_TEST_GAIN), sound_);
             shown_ = Phase::opening;
             status(L"Opening audio devices...", L"Press Stop or Esc to cancel.");
         } catch (const std::wstring& reason) {
@@ -202,10 +292,13 @@ class Dialog {
         }
         buttons();
     }
-    void meter(int id, unsigned current) {
+    void meter(int id, int labelId, PeakMeter& level) {
         const int old = int(send(id, PBM_GETPOS));
-        const int next = std::max(int(current), old - 6);
-        if (old != next) send(id, PBM_SETPOS, next);
+        const int db = peakDb(level.recent.exchange(0));
+        const int next = std::max(std::clamp(60 + db, 0, 60), old - 2);
+        if (old == next) return;
+        send(id, PBM_SETPOS, next);
+        text(labelId, next ? std::to_wstring(next - 60) + L" dBFS" : L"-- dBFS");
     }
     void tick() {
         if (copied_ && --copied_ == 0) text(ID_COPY, L"&Copy diagnostics");
@@ -222,13 +315,12 @@ class Dialog {
         if (shown_ != phase) {
             shown_ = phase;
             if (phase == Phase::live) {
-                registered_ = RegisterHotKey(window_, shortcut, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F8);
-                text(ID_HOTKEY, registered_ ? L"Ctrl + Alt + F8: test sound" : L"Shortcut busy. Use Play test sound.");
-                status(L"Running - mic forwarding", L"Any app using this cable can hear the mix. "
-                    L"Stop or Esc ends forwarding. Verification records the cable in memory, "
-                    L"then stops the mixer before playing it back.");
+                const auto& k = key();
+                registered_ = k.key && RegisterHotKey(window_, shortcut, k.modifiers | MOD_NOREPEAT, k.key);
+                text(ID_HOTKEY, !k.key ? L"Shortcut off" : registered_ ? L"Shortcut on" : L"Key busy");
+                liveStatus();
             } else if (phase == Phase::recording) {
-                text(ID_HELP, help_ = L"Speak now. Soundboy adds a test sound automatically. "
+                text(ID_HELP, help_ = L"Soundboy adds the selected sound automatically after one second. "
                     L"The five-second recording stays in memory.");
             } else if (phase == Phase::playback) {
                 text(ID_HELP, help_ = L"Mic forwarding stopped. Listening through the selected headphones.");
@@ -241,8 +333,14 @@ class Dialog {
                 + std::to_wstring(seconds) + L" / 5 s";
             if (msg != status_) text(ID_STATE, status_ = msg);
         }
-        meter(ID_MIC_METER, active_->stats.micPeak);
-        meter(ID_MIX_METER, active_->stats.mixPeak);
+        auto& stats = active_->stats;
+        meter(ID_MIC_METER, ID_MIC_PEAK, stats.mic);
+        meter(ID_MIX_METER, ID_MIX_PEAK, stats.mix);
+        if (const auto limited = stats.limited.load(); limited > lastLimited_) {
+            lastLimited_ = limited;
+            warningTicks_ = 40;
+            text(ID_WARN, L"Peak limited - lower gain");
+        } else if (warningTicks_ && !--warningTicks_) text(ID_WARN, L"");
     }
 
     void diagnostics() {
@@ -252,6 +350,9 @@ class Dialog {
             << L"\r\nDefault recording: " << label(devices_.inputs, devices_.mic)
             << L"\r\nCommunications: " << label(devices_.inputs, devices_.communications)
             << L"\r\nDefault playback: " << label(devices_.outputs, devices_.speakers)
+            << L"\r\nSelected sound: " << (soundId_ == ID_COW ? L"Gaming cow" :
+                                                 soundId_ == ID_CHECK ? L"Mic check" : L"Custom WAV")
+            << L"\r\nShortcut: " << key().name
             << L"\r\nHotkey registered: " << (registered_ ? L"yes" : L"no") << L"\r\n";
         if (active_) out << active_->diagnostics();
         else if (!previous_.empty()) out << L"Last session\r\n" << previous_;
@@ -268,13 +369,31 @@ public:
         switch (msg) {
         case WM_INITDIALOG:
             window_ = window;
-            send(ID_MIC_GAIN, TBM_SETPOS, TRUE, 80);
-            send(ID_TEST_GAIN, TBM_SETPOS, TRUE, 50);
+            send(ID_MIC_GAIN, TBM_SETRANGEMAX, TRUE, 24 - muteDb);
+            send(ID_TEST_GAIN, TBM_SETRANGEMAX, TRUE, 12 - muteDb);
+            send(ID_MIC_GAIN, TBM_SETPOS, TRUE, -muteDb);
+            send(ID_TEST_GAIN, TBM_SETPOS, TRUE, -6 - muteDb);
+            send(ID_MIC_METER, PBM_SETRANGE32, 0, 60);
+            send(ID_MIX_METER, PBM_SETRANGE32, 0, 60);
+            for (const auto& k : keys)
+                send(ID_SHORTCUT, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(k.name));
+            send(ID_SHORTCUT, CB_SETCURSEL, 0);
+            chooseSound(ID_COW);
             gains();
             if (smoke_) {
                 // Exercise native controls and routing without accessing a real device.
-                bool ok = gain(ID_MIC_GAIN) == 80 && gain(ID_TEST_GAIN) == 50;
-                for (int id = ID_MIC; id <= ID_DEFAULTS; ++id) ok &= GetDlgItem(window, id) != nullptr;
+                bool ok = gain(ID_MIC_GAIN) == 0 && gain(ID_TEST_GAIN) == -6;
+                ok &= sound_ && sound_->samples.size() == 84000 && key().key == VK_F8;
+                chooseSound(ID_CHECK);
+                ok &= sound_ && sound_->samples.size() == 76800 && soundId_ == ID_CHECK;
+                send(ID_SHORTCUT, CB_SETCURSEL, 1);
+                ok &= key().key == 'S' && key().modifiers == MOD_ALT;
+                CheckDlgButton(window, ID_MUTE, BST_CHECKED);
+                ok &= gain(ID_MIC_GAIN) == muteDb && gain(ID_TEST_GAIN) == -6;
+                CheckDlgButton(window, ID_MUTE, BST_UNCHECKED);
+                send(ID_MIC_GAIN, TBM_SETPOS, TRUE, 24 - muteDb);
+                ok &= gain(ID_MIC_GAIN) == 24;
+                for (int id = ID_MIC; id <= ID_CHECK; ++id) ok &= GetDlgItem(window, id) != nullptr;
                 guidance();
                 ok &= !IsWindowEnabled(GetDlgItem(window, ID_START));
                 devices_.inputs = {{L"mic", L"Microphone", {}, false}, {L"return", L"CABLE Output", {}, true}};
@@ -301,6 +420,8 @@ public:
             case ID_MIC: case ID_OUTPUT: case ID_RETURN: case ID_PHONES:
                 if (HIWORD(w) == CBN_SELCHANGE) guidance();
                 break;
+            case ID_MUTE: gains(); break;
+            case ID_LOAD: case ID_COW: case ID_CHECK: chooseSound(LOWORD(w)); break;
             case ID_REFRESH: refresh(); break;
             case ID_START: start(false); break;
             case ID_STOP: case IDCANCEL: stop(); break;

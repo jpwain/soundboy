@@ -1,4 +1,7 @@
 #include "mixer.hpp"
+#include "clip.hpp"
+
+#include <fstream>
 
 #include <algorithm>
 #include <array>
@@ -11,8 +14,57 @@ using namespace soundboy;
 
 #define REQUIRE(expr) do { if (!(expr)) throw std::runtime_error(#expr); } while (false)
 
+void clips(const char* path) {
+    auto builtin = loadWav(path);
+    REQUIRE(builtin.rate == 24000 && !builtin.truncated);
+    REQUIRE(builtin.samples.size() == 84000 && peak(builtin.samples) > .7f);
+    std::ifstream file(path, std::ios::binary);
+    std::vector<char> bytes((std::istreambuf_iterator<char>(file)), {});
+    auto memory = decodeWav(std::as_bytes(std::span(bytes)));
+    REQUIRE(memory.samples == builtin.samples);
+    auto resampled = convertRecording(builtin.samples, builtin.rate, 48000);
+    REQUIRE(resampled.size() == 168000 && peak(resampled) > .7f);
+    Mixer mixer(resampled);
+    mixer.trigger();
+    std::vector<float> block(resampled.size(), .5f);
+    REQUIRE(mixer.process(block, 0, 1) > .7f);
+    REQUIRE(block == resampled); // Mute only the microphone.
+    auto reject = [&](std::span<const char> input) {
+        try { decodeWav(std::as_bytes(input)); }
+        catch (const std::runtime_error&) { return true; }
+        return false;
+    };
+    REQUIRE(reject({}) && reject(std::span(bytes).first(12)));
+    // A stereo 8 kHz PCM file, left at 0.5 and right silent. Longer than the preview.
+    const unsigned frames = 80001;
+    std::vector<char> stereo(44 + frames * 4);
+    auto write = [&](size_t pos, unsigned value, unsigned n) {
+        for (unsigned i = 0; i < n; ++i) stereo[pos + i] = char(value >> (i * 8));
+    };
+    std::copy_n("RIFF", 4, stereo.begin());
+    std::copy_n("WAVEfmt ", 8, stereo.begin() + 8);
+    std::copy_n("data", 4, stereo.begin() + 36);
+    write(4, 36 + frames * 4, 4);
+    write(16, 16, 4);
+    write(20, 1, 2);
+    write(22, 2, 2);
+    write(24, 8000, 4);
+    write(28, 32000, 4);
+    write(32, 4, 2);
+    write(34, 16, 2);
+    write(40, frames * 4, 4);
+    REQUIRE(reject(stereo));
+    for (unsigned i = 0; i < frames; ++i) write(44 + 4 * i, 16384, 2);
+    auto clip = decodeWav(std::as_bytes(std::span(stereo)));
+    REQUIRE(clip.truncated && clip.samples.size() == 80000);
+    REQUIRE(std::abs(clip.samples.front() - .25f) < .0001f && clip.samples.back() == 0);
+}
+
 void mixing() {
-    Mixer mixer(48000);
+    REQUIRE(peakDb(0) < -60 && peakDb(.01f) == -40 && peakDb(.5f) == -6);
+    REQUIRE(gainFromDb(0) == 1 && gainFromDb(muteDb) == 0);
+    REQUIRE(std::abs(gainFromDb(6) - 2) < .01f);
+    Mixer mixer({.4f, -.4f, .3f, -.3f});
     std::array<float, 480> block{};
     mixer.process(block, .8f, .5f);
     REQUIRE(peak(block) == 0);
@@ -20,22 +72,16 @@ void mixing() {
     mixer.process(block, .8f, .5f);
     REQUIRE(std::abs(peak(block) - .2f) < .00001f);
     mixer.trigger();
-    block.fill(0);
-    mixer.process(block, 1, 1);
-    const auto attack = block;
-    REQUIRE(peak(block) > .25f);
+    block.fill(.1f);
+    mixer.process(std::span(block).first(2), 2, .5f);
+    REQUIRE(block[0] == .4f && block[1] == 0);
     mixer.trigger();
     block.fill(0);
     mixer.process(block, 1, 1);
-    REQUIRE(block == attack);
-    for (int i = 1; i < 200; ++i) {
-        block.fill(.1f);
-        mixer.process(block, 1, 1);
-        REQUIRE(peak(block) > .15f);
-    }
-    block.fill(0);
-    mixer.process(block, 1, 1);
-    REQUIRE(peak(block) == 0);
+    REQUIRE(block[0] == .4f && block[3] == -.3f && block[4] == 0);
+    mixer.trigger();
+    block.fill(.1f);
+    REQUIRE(mixer.process(block, 1, 0) == 0 && peak(block) == .1f);
     block.fill(2);
     block[0] = -2;
     block[1] = std::numeric_limits<float>::quiet_NaN();
@@ -87,7 +133,9 @@ void drift(unsigned from, unsigned to, int ppm) {
     REQUIRE(std::abs(bridge.correction() - ppm) < 55);
 }
 
-int main() try {
+int main(int argc, char** argv) try {
+    REQUIRE(argc == 2);
+    clips(argv[1]);
     mixing();
     recovery();
     for (int ppm : {-300, 300}) {
