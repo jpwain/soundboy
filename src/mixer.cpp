@@ -53,8 +53,8 @@ void Resampler::reset() {
 
 void Resampler::setCorrection(double ppm) {
     // In 0.11.26 the fractional timer is rescaled with a 32-bit product.
-    // Keep both denominators below 65536 during live changes. The nominal
-    // rate is exact at zero. For other rates round to ~17 ppm at 48 kHz.
+    // Keep both denominators below 65536 during live changes. The step
+    // is approximately 17 ppm when input and output rates match.
     const unsigned denominator = 60000;
     const unsigned n = unsigned(std::lround(nominal_ * (1 + ppm * 1e-6) * denominator));
     if (n != lastNumerator_) {

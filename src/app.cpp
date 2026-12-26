@@ -268,16 +268,31 @@ public:
         switch (msg) {
         case WM_INITDIALOG:
             window_ = window;
-            if (smoke_) {
-                // Validate native resources without touching a real audio device.
-                bool ok = true;
-                for (int id = ID_MIC; id <= ID_DEFAULTS; ++id) ok &= GetDlgItem(window, id) != nullptr;
-                EndDialog(window, ok ? 0 : 2);
-                return TRUE;
-            }
             send(ID_MIC_GAIN, TBM_SETPOS, TRUE, 80);
             send(ID_TEST_GAIN, TBM_SETPOS, TRUE, 50);
             gains();
+            if (smoke_) {
+                // Exercise native controls and routing without accessing a real device.
+                bool ok = gain(ID_MIC_GAIN) == 80 && gain(ID_TEST_GAIN) == 50;
+                for (int id = ID_MIC; id <= ID_DEFAULTS; ++id) ok &= GetDlgItem(window, id) != nullptr;
+                guidance();
+                ok &= !IsWindowEnabled(GetDlgItem(window, ID_START));
+                devices_.inputs = {{L"mic", L"Microphone", {}, false}, {L"return", L"CABLE Output", {}, true}};
+                devices_.outputs = {{L"out", L"CABLE Input", {}, true}, {L"phones", L"Headphones", {}, false}};
+                populate(ID_MIC, L"mic");
+                populate(ID_OUTPUT, {});
+                populate(ID_RETURN, {});
+                populate(ID_PHONES, L"phones");
+                guidance();
+                const auto r = route();
+                ok &= r.mic.id == L"mic" && r.output.id == L"out" &&
+                      r.cableReturn.id == L"return" && r.headphones.id == L"phones";
+                ok &= IsWindowEnabled(GetDlgItem(window, ID_START)) &&
+                      !IsWindowEnabled(GetDlgItem(window, ID_TEST)) &&
+                      !IsWindowEnabled(GetDlgItem(window, ID_VERIFY));
+                EndDialog(window, ok ? 0 : 2);
+                return TRUE;
+            }
             refresh();
             SetTimer(window, 1, 50, nullptr);
             return TRUE;
