@@ -1,12 +1,12 @@
 # Windows 11 MIDI soundboard · Phase 0 research
 
-Research snapshot · 25 December 2026 · Windows 11 desktop · Updated for [PoC 1](../README.md). First field observations are in the [test log](validation.md#poc-1--standalone-mixer).
+Research snapshot · 25 December 2026 · Windows 11 desktop · Updated for [PoC 2](../README.md). First field observations are in the [test log](validation.md#poc-1--standalone-mixer).
 
 ## Decisions for the first executable
 
 Soundboy supplies a microphone signal. It mixes a physical mic and a selected sound into VB-CABLE. Steam, TF2 and other consumers control transmission, including push-to-talk. Soundboy never inspects talk keys, automates bindings, hooks a game or changes system defaults. The local verification test captures the actual cable return for five seconds in memory, stops forwarding and plays it back once. There is no continuous mic monitoring. Stopping or crashing ends forwarding.
 
-Deploy one Windows 11 x64 EXE built with C++20, CMake, MSVC and GitHub Actions. Install VB-CABLE separately. Test Steam's input selector first and confirm the result independently in TF2. The current build loads one WAV. The LPD8 and sample banks move to PoC 2, then polyphony and repeat to PoC 3. The sections below retain the wider V1 research.
+Deploy one Windows 11 x64 EXE built with C++20, CMake, MSVC and GitHub Actions. Install VB-CABLE separately. Test Steam's input selector first and confirm the result independently in TF2. PoC 2 monitors one MIDI input and triggers one selected WAV or embedded clip from any pad. Sample banks, polyphony and repeat are later work. The sections below retain the wider V1 research.
 
 ## Decision in brief
 

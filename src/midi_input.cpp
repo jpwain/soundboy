@@ -22,6 +22,7 @@ std::vector<MidiPort> MidiInput::enumerate() {
 }
 
 void MidiInput::close() {
+    status_ = L"Off";
     if (!handle_) return;
     auto old = handle_;
     handle_ = nullptr;
@@ -33,7 +34,6 @@ void MidiInput::close() {
     while (PeekMessageW(&msg, owner_, MM_MIM_OPEN, MM_MIM_LONGERROR, PM_REMOVE)) {}
     while (PeekMessageW(&msg, owner_, MM_MIM_MOREDATA, MM_MIM_MOREDATA, PM_REMOVE)) {}
     owner_ = nullptr;
-    status_ = L"Off";
 }
 
 void MidiInput::fail(const wchar_t* operation, MMRESULT error) {
@@ -49,7 +49,6 @@ void MidiInput::open(HWND window, const MidiPort& port) {
     close();
     selected_ = port;
     errors_ = backlog_ = 0;
-    owner_ = window;
     if (portName(port.index) != port.name) {
         status_ = L"Device list changed. Rescan MIDI.";
         return;
@@ -59,6 +58,7 @@ void MidiInput::open(HWND window, const MidiPort& port) {
                              0, CALLBACK_WINDOW | MIDI_IO_STATUS);
     if (result != MMSYSERR_NOERROR) return fail(L"Open failed", result);
     handle_ = next;
+    owner_ = window;
     result = midiInStart(handle_);
     if (result != MMSYSERR_NOERROR) return fail(L"Start failed", result);
     status_ = L"Listening";

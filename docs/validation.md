@@ -2,7 +2,7 @@
 
 [Overview](README.md) · [Route details](routing.md) · [Engine contract](design.md)
 
-**Peer confirmation and sustained testing are pending.** Start with the [PoC 1 user guide](../README.md). The local gate is a clear, isolated recording of the actual cable return. The integration gate is ordinary speech and a recognizable test sound at a consenting remote listener. Soundboy never manages a game's voice transmission. The no-code test below is an optional baseline for isolating a routing failure.
+**Peer confirmation and sustained testing are pending.** Start with the [PoC 2 user guide](../README.md). The local gate is a clear, isolated recording of the actual cable return. The integration gate is ordinary speech and a recognizable test sound at a consenting remote listener. Soundboy never manages a game's voice transmission. The no-code test below is an optional baseline for isolating a routing failure.
 
 ## PoC 1 · Standalone mixer
 
@@ -15,6 +15,14 @@ The first field test on 0.1.0 launched successfully with working meters and appa
 - With Windows Listen off, check speech alone, test sound alone, then both at moderate levels. Verify five seconds of return audio with headphone playback and no ongoing mic forwarding. Restart and use the shortcut with the game focused. Minimize, restore and stop. Check the shortcut is released. Try denied mic permission, a busy shortcut, unplug and sleep/resume. Re-arm deliberately.
 - Select the virtual mic in Steam and use normal push-to-talk in TF2. Compare direct speech with mixed speech in the same session. Check attacks, quiet passages, gain pumping and distortion. A fresh trigger while push-to-talk is inactive should not reach the peer. If the listener misses an attack or tail, check normal key timing and the cable recording separately. Do not change binds or automate transmission.
 - Run for at least 30 minutes under game load. Look for delay growth, discontinuities and leaks. Record diagnostics, process private memory and process CPU seconds per wall second. Initial targets are below 50 MiB private memory and 5% of one logical core during ordinary mixing. The larger sample-bank targets below apply to later phases.
+
+## PoC 2 · MIDI pad test
+
+On 0.1.1 the tester confirmed speech and the gaming cow in Steam’s mic test using the on-screen button. Keyboard triggering was unreliable. A powered controller alone does not establish that the app receives MIDI. TF2 peer reception remains unconfirmed.
+
+- Run the [LPD8 test](../README.md#test-your-akai-lpd8) while stopped. Test all eight pads and a knob, watching channel, note number, velocity and releases. Confirm that no sound starts. Switch pad modes and check that CC and Program Change appear without triggering.
+- Start live mixing and compare one button click, one shortcut and one pad hit several seconds apart. Compare source counts against mixer starts. Repeat in Steam’s test with Soundboy minimized, then with a TF2 peer using the ordinary talk key. Stop and confirm that only the monitor counts change on the next hit.
+- Test a device already in use, disconnect and rescan, two named inputs, selecting Off and closing the app. Confirm mic forwarding and the button remain usable without MIDI. Copy diagnostics before changing the port or clearing history.
 
 ## Gate A · No-code route test
 

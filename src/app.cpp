@@ -172,7 +172,9 @@ class Dialog {
         triggerDirty_ = false;
         text(ID_TRIGGER_STATS, counts_.summary());
         text(ID_TRIGGER_LAST, counts_.last.empty() ? L"Last trigger    --" : L"Last trigger    " + counts_.last);
-        text(ID_RENDERED, L"Mixer starts    " + std::to_wstring(rendered_) + L"\r\n" + shortcutState_);
+        const bool running = active_ && active_->phase == Phase::live;
+        text(ID_RENDERED, L"Mixer starts    " + std::to_wstring(rendered_) + L"\r\n"
+            + (running || shortcutState_ == L"Not armed" ? L"" : L"Last session: ") + shortcutState_);
     }
     void onTrigger(Source source, const MidiMessage* message = nullptr) {
         const bool live = active_ && !active_->verify && active_->phase == Phase::live;
@@ -205,7 +207,6 @@ class Dialog {
              + (counts_.last.empty() ? L"--" : counts_.last)
              + L"\r\nShortcut result: " + shortcutState_ + L"\r\n";
     }
-
 
     void chooseSound(int id) {
         const bool custom = id == ID_LOAD;

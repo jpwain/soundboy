@@ -1,20 +1,38 @@
 # Soundboy
 
-**Windows 11 x64 · PoC 1 · Virtual microphone mixer**
+**Windows 11 x64 · PoC 2 · MIDI pad trigger and virtual microphone mixer**
 
-Mix a physical microphone and a built-in sound or a local WAV into VB-CABLE. The result is available as a normal recording device to Steam, TF2 or any other voice app. Soundboy does not read, press or modify push-to-talk keys. The Akai LPD8 and multi-pad sample banks come later.
+Mix a physical microphone and a built-in sound or a local WAV into VB-CABLE. The result is available as a normal recording device to Steam, TF2 or any other voice app. Soundboy does not read, press or modify push-to-talk keys. Any Akai LPD8 pad can trigger the selected sound. Separate sounds per pad come later.
 
-[Download Soundboy.exe](https://github.com/jpwain/soundboy/releases/download/v0.1.1-poc.1/Soundboy.exe) · [Prerelease and checksum](https://github.com/jpwain/soundboy/releases/tag/v0.1.1-poc.1) · [Windows builds](https://github.com/jpwain/soundboy/actions/workflows/windows.yml)
+[Download Soundboy.exe](https://github.com/jpwain/soundboy/releases/download/v0.2.0-poc.2/Soundboy.exe) · [Prerelease and checksum](https://github.com/jpwain/soundboy/releases/tag/v0.2.0-poc.2) · [Windows builds](https://github.com/jpwain/soundboy/actions/workflows/windows.yml)
 
 Sign in to GitHub with access to this private repository. The EXE runs as a standard user without an installer or separate runtime. This test build is unsigned. Windows security policy may block it. Keep Windows protections enabled.
 
-## First test
+## Test your Akai LPD8
+
+1. Connect the controller by USB. Launch the EXE and leave the mixer **stopped**. The **MIDI monitor** opens the LPD8 if Windows lists one uniquely named LPD8 input. Otherwise select it in **Input** or click **Rescan** after connecting it.
+2. Look for **Listening**. Use **PAD** (note) mode on the LPD8 and tap any pad. The activity light flashes, **Pad hits** increases and **Last hit** shows the channel, note and velocity. The velocity bar holds the last strike after release. No microphone or cable is needed for this check.
+3. Select **Cow**, **Mic check** or **Load WAV**. Choose **Key off** if you want to use just MIDI and the button. Check the audio selectors below, then click **Start**. Tap a pad. Under **Live triggers**, both **MIDI** and **Mixer starts** should increase. The sound goes to the cable without a local cue. Use Steam’s mic test with **CABLE Output** to listen.
+4. With the game focused, hold your usual talk key and tap a pad. Keep the key held through the clip. The selected sound plays at the test gain regardless of pad velocity. Any positive-velocity Note On on any channel restarts that same sound. Releasing a pad lets the clip finish. The monitor remains available during verification, but manual triggers only play in live mode.
+
+| Observation | What to check |
+|---|---|
+| No MIDI inputs or no LPD8 | Power alone does not confirm a USB data connection. Use a data cable and a direct USB port, check Windows Device Manager, then click **Rescan**. |
+| Port busy | Close the Akai editor, DAW or other MIDI app that might own the device. Rescan and select the input again. |
+| Events increase, no pad hits | Look for **CC** or **Program Change** in the log. Select PAD mode and tap a pad. Knobs usually send CC. |
+| Pad hits increase, live MIDI stays at zero | Check that the mixer is running and outside the five-second verification cycle. |
+| Mixer starts increase, no sound in Steam | Check test gain, the mix meter, both cable endpoints and Steam’s input. Use the isolation check below. |
+| Shortcut alone fails | Watch the **Key** counter and shortcut registration result. Test with other keys released first. Additional modifiers can prevent a match. |
+
+**Clear** resets monitor history. **Start** resets live counts. The mixer can combine strikes arriving within the same render block into one restart. **Stop** ends audio and keeps MIDI monitoring available. Choose **Off** for MIDI input or close the app to release that port. After a disconnect click **Rescan**. No editor or separate MIDI runtime is required.
+
+## First audio test
 
 1. Before installing a driver, note your default recording, playback and communications devices. If needed, install the base [VB-CABLE](https://vb-audio.com/Cable/) package from VB-Audio as administrator and reboot. VB-CABLE is donationware. Please support its author if you find it useful.
 2. Check Windows Sound settings after installation. Keep both ordinary and communications playback on your headphones. Soundboy checks for playback defaults pointing to its cable when it starts. Leave **Listen to this device** off. Allow microphone access for desktop apps.
 3. Run **Soundboy.exe**. Check the four selectors against the table. Click **Refresh** if you changed devices. Use low headphone volume for the first test.
 4. Leave **Cow** selected. Click **Start** and check the input meter while speaking. Click **Record & play back 5 seconds** and keep talking. One second into the recording, you should hear a cow moo and a woman say “I love to play video games.” You should hear both your voice and the sound once during headphone playback. The app stops forwarding before playback and discards the in-memory recording afterward.
-5. Click **Start** again for live use. Choose **CABLE Output** as Steam's voice input first. Use the Steam mic test, then a private TF2 session with a consenting listener. Hold your normal talk key and tap **F8**. Keep the talk key held for the full clip. The shortcut triggers the same sound as **Play test sound**. It is registered only during live mixing. A shortcut conflict leaves the button available.
+5. Click **Start** again for live use. Choose **CABLE Output** as Steam's voice input first. Use the Steam mic test, then a private TF2 session with a consenting listener. Hold your normal talk key and tap a pad or **F8**. Keep the talk key held for the full clip. The shortcut triggers the same sound as **Play test sound**. It is registered only during live mixing. A shortcut conflict leaves the button available.
 6. Click **Stop**, press **Esc** or close the window to end forwarding. Restore any changed voice inputs to the physical mic for normal speech without Soundboy.
 
 | Selector | Choose | Purpose |
@@ -30,7 +48,7 @@ Sign in to GitHub with access to this private repository. The EXE runs as a stan
 
 While stopped, select **Cow** (3.5 seconds), **Mic check** (spoken count, 3.2 seconds), or **Load WAV**. Both built-ins were generated with Sound and are embedded in the EXE. Choose a local mono or stereo WAV at 8–192 kHz. PCM is recommended. The app loads up to ten seconds from the beginning into memory and mixes stereo to mono. The five-second check captures roughly the first four seconds of a longer clip. Each new trigger restarts the sound. An unreadable or silent file leaves the previous choice in place.
 
-Choose **F8** (default), **Alt+S**, **F4**, **Num 0**, **Ctrl+Alt+F8** or **Button only** while stopped. Pick a key that is free in your game and works with your normal talk key. A modifier used for push-to-talk can change the shortcut Windows sees. **Key busy** means Windows refused the shortcut. Stop to choose another. Choices reset when you exit.
+Choose **F8** (default), **Alt+S**, **F4**, **Num 0**, **Ctrl+Alt+F8** or **Key off** while stopped. Pick a key that is free in your game and works with your normal talk key. A modifier used for push-to-talk can change the shortcut Windows sees. **Key busy** means Windows refused the shortcut. Stop to choose another. Choices reset when you exit.
 
 ## Is the game hearing the cable?
 
@@ -43,7 +61,7 @@ Choose **F8** (default), **Alt+S**, **F4**, **Num 0**, **Ctrl+Alt+F8** or **Butt
 
 **Mic input** shows the signal before gain. **Mix output** shows the combined signal going to VB-CABLE. Both meters span −60 to 0 dBFS on a logarithmic scale. The mic starts at 0 dB (the old 100% setting). For quiet speech try +6 dB, then +12 dB if needed. Aim for speech peaks around −12 to −6 dBFS on **Mix output** with no clip playing. Reduce gain if **Peak limited** appears. Boost also brings up background noise. The test sound starts at −6 dB. Move either slider fully left to silence that source.
 
-**Copy diagnostics** reports session peaks for raw mic, test sound after gain and mix output. Copy just after the five-second check to include the return peak. Subsequent sessions replace the previous results. WAV filenames and paths are excluded.
+**Copy diagnostics** reports session peaks for raw mic, test sound after gain and mix output. Copy just after the five-second check to include the return peak. Subsequent sessions replace the previous results. MIDI port names, the last eight channel messages, registration results and trigger counts are included. WAV filenames and paths are excluded.
 
 ## What to check
 
@@ -62,8 +80,8 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The deployable file is `build/Release/Soundboy.exe`. CMake verifies the SHA-256 of the vendored [miniaudio 0.11.26](https://github.com/mackron/miniaudio/tree/0.11.26) header at configure time. Builds require no dependency downloads. Its WAV decoder and sample-rate converter are compiled into the program under MIT-0. Windows APIs provide the audio endpoints, UI and scheduling. On Linux the same CMake project builds only the portable mixer and tests.
+The deployable file is `build/Release/Soundboy.exe`. CMake verifies the SHA-256 of the vendored [miniaudio 0.11.26](https://github.com/mackron/miniaudio/tree/0.11.26) header at configure time. Builds require no dependency downloads. Its WAV decoder and sample-rate converter are compiled into the program under MIT-0. Windows APIs provide the audio endpoints, UI and scheduling. On Linux the same CMake project builds the portable mixer, MIDI message decoder and their tests.
 
-GitHub Actions builds pushes to main, pull requests, manual runs and version tags. It tests the mixer and Windows sample formats, checks DLL imports, exercises the dialog with simulated device choices via `--smoke-test` in isolation and uploads a single EXE. A matching version tag also publishes a prerelease. The runner cannot certify a real mic, VB-CABLE latency or game behavior.
+GitHub Actions builds pushes to main, pull requests, manual runs and version tags. It tests the mixer, MIDI routing and Windows sample formats, checks DLL imports, exercises the dialog with simulated device choices via `--smoke-test` in isolation and uploads a single EXE. A matching version tag also publishes a prerelease. The runner cannot certify a real mic, VB-CABLE latency or game behavior.
 
 [Research and roadmap](docs/README.md) · [Audio routing](docs/routing.md) · [Test protocol](docs/validation.md)
