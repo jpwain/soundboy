@@ -59,15 +59,27 @@ private:
     float fade_ = 0, last_ = 0;
 };
 
-class Mixer {
+// Each render endpoint owns its own cursor in that endpoint's sample rate.
+// The local renderer has no microphone input and overwrites its entire buffer.
+class EffectPlayer {
 public:
-    explicit Mixer(std::vector<float> sound);
+    explicit EffectPlayer(std::vector<float> sound);
     void trigger() { cursor_ = 0; }
-    float process(std::span<float> mic, float micGain, float testGain);
-    uint64_t limited = 0;
+    float next() { return cursor_ < sound_.size() ? sound_[cursor_++] : 0.f; }
+    void render(std::span<float> output, float gain);
 private:
     std::vector<float> sound_;
     size_t cursor_ = sound_.size();
+};
+
+class Mixer {
+public:
+    explicit Mixer(std::vector<float> sound);
+    void trigger() { effect_.trigger(); }
+    float process(std::span<float> mic, float micGain, float testGain);
+    uint64_t limited = 0;
+private:
+    EffectPlayer effect_;
 };
 
 } // namespace soundboy

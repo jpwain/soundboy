@@ -118,7 +118,7 @@ struct Priority {
 struct HandleCloser { void operator()(HANDLE h) const { CloseHandle(h); } };
 using Handle = std::unique_ptr<void, HandleCloser>;
 
-// One MTA worker owns every WASAPI object, including GetBuffer/ReleaseBuffer.
+// Each stream stays on its owning MTA worker, including GetBuffer/ReleaseBuffer.
 // Each endpoint has its own event. No disk I/O or UI calls during servicing.
 class Stream {
     ComPtr<IAudioClient> client_;
@@ -276,11 +276,82 @@ Session::~Session() {
 
 void Session::stop() {
     SetEvent(cancel_);
+    setMonitoring(false);
     if (thread_.joinable()) thread_.join();
 }
 
 void Session::trigger() {
-    if (phase == Phase::live) triggerTick_ = ticks();
+    if (phase != Phase::live) return;
+    triggerTick_ = ticks();
+    const auto state = monitorState.load();
+    if (state == MonitorState::ready || state == MonitorState::opening)
+        monitorHit_ = true;
+}
+
+// Called by the dialog thread only. Opening, servicing and losing the
+// headphones must never hold up the mic or the cable's render loop.
+void Session::setMonitoring(bool enabled) {
+    if (!enabled) {
+        if (monitorCancel_) SetEvent(monitorCancel_);
+        if (monitorThread_.joinable()) monitorThread_.join();
+        if (monitorCancel_) CloseHandle(monitorCancel_);
+        monitorCancel_ = nullptr;
+        monitorHit_ = false;
+        monitorState = MonitorState::off;
+        return;
+    }
+    if (verify || !route.hasMonitor() || monitorState != MonitorState::off) return;
+    monitorState = MonitorState::opening;
+    monitorCancel_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (monitorCancel_) {
+        try {
+            monitorThread_ = std::thread(&Session::monitorWorker, this);
+            return;
+        } catch (...) {
+            CloseHandle(monitorCancel_);
+            monitorCancel_ = nullptr;
+        }
+    }
+    describe(L"Could not create the monitor worker.\r\n");
+    monitorState = MonitorState::failed;
+}
+
+void Session::monitorWorker() {
+    try {
+        ComThread com;
+        auto devices = enumerator();
+        Stream phones(devices.Get(), route.headphones, false);
+        describe(phones.info(L"Local effects"));
+        EffectPlayer effect(convertRecording(clip_->samples, clip_->rate, phones.format.rate));
+        HANDLE waits[] = {cancel_, monitorCancel_, phones.event()};
+        if (WaitForMultipleObjects(2, waits, FALSE, 0) != WAIT_TIMEOUT) return;
+        Priority priority;
+        phones.start();
+        monitorState = MonitorState::ready;
+        auto lastWrite = GetTickCount64();
+        for (;;) {
+            const auto event = WaitForMultipleObjects(3, waits, FALSE, 2000);
+            if (event == WAIT_OBJECT_0 || event == WAIT_OBJECT_0 + 1) return;
+            if (event != WAIT_OBJECT_0 + 2 || GetTickCount64() - lastWrite >= 2000)
+                throw std::wstring(L"Headphones stopped responding.");
+            bool hit = false;
+            const auto written = phones.render([&](std::span<float> block, UINT32) {
+                hit = monitorHit_.exchange(false);
+                if (hit) effect.trigger();
+                effect.render(block, gainFromDb(monitorGain));
+                stats.monitor.observe(peak(block));
+            });
+            if (written) {
+                lastWrite = GetTickCount64();
+                if (hit) ++stats.monitorTriggers;
+            }
+        }
+    } catch (const std::wstring& error) {
+        describe(L"Monitor error: " + error + L"\r\n");
+    } catch (...) {
+        describe(L"Monitor error preparing local playback.\r\n");
+    }
+    monitorState = MonitorState::failed;
 }
 
 void Session::describe(std::wstring line) {
@@ -304,13 +375,13 @@ void Session::worker() {
         failure = L"Unexpected audio error. Refresh devices and retry.";
         phase = Phase::failed;
     }
+    SetEvent(cancel_);
 }
 
 void Session::run() {
     if (route.mic.id.empty() || route.output.id.empty() || route.mic.cable || !route.output.cable ||
-        (verify && (route.headphones.id.empty() || route.cableReturn.id.empty() ||
-         !route.cableReturn.cable || route.headphones.cable || route.mic.id == route.cableReturn.id ||
-         route.output.id == route.headphones.id)))
+        (verify && (!route.hasMonitor() || route.cableReturn.id.empty() ||
+         !route.cableReturn.cable || route.mic.id == route.cableReturn.id)))
         throw std::wstring(L"Select a physical mic, VB-CABLE and separate headphones.");
 
     LARGE_INTEGER freq;
@@ -436,6 +507,10 @@ std::wstring Session::diagnostics() {
     out << L"Mic: " << route.mic.name << L"\r\nOutput: " << route.output.name << L"\r\n";
     if (verify) out << L"Return: " << route.cableReturn.name
                     << L"\r\nHeadphones: " << route.headphones.name << L"\r\n";
+    else out << L"Local effects device: " << (route.hasMonitor() ? route.headphones.name : L"None")
+             << L"\r\nMonitor gain: " << gainText(monitorGain)
+             << L", starts: " << stats.monitorTriggers
+             << L", peak: " << levelText(stats.monitor.maximum) << L"\r\n";
     {
         std::lock_guard lock(infoLock_);
         out << formats_;

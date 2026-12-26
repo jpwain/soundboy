@@ -90,6 +90,75 @@ void mixing() {
     REQUIRE(mixer.limited == 479);
 }
 
+void effectsOnly() {
+    constexpr float speech = .125f;
+    const std::vector<float> sound{.5f, -.25f, .25f, .5f};
+    Mixer cable(sound);
+    EffectPlayer phones(sound);
+    std::array<float, 4> outgoing{}, local{};
+    outgoing.fill(speech);
+    local.fill(speech); // Treat the headphone buffer as dirty on every wake.
+    cable.process(outgoing, 1, 1);
+    phones.render(local, 1);
+    REQUIRE(peak(local) == 0 && peak(outgoing) == speech);
+
+    auto hit = [&] { cable.trigger(); phones.trigger(); };
+    hit();
+    cable.process(outgoing, 1, 0);
+    phones.render(local, gainFromDb(-12));
+    for (size_t i = 0; i < local.size(); ++i) {
+        REQUIRE(outgoing[i] == speech);
+        REQUIRE(std::abs(local[i] - sound[i] * .25118864f) < 1e-6f);
+    }
+    hit();
+    cable.process(outgoing, 1, .5f);
+    phones.render(local, 0);
+    REQUIRE(peak(local) == 0);
+    for (size_t i = 0; i < outgoing.size(); ++i)
+        REQUIRE(outgoing[i] == speech + .5f * sound[i]);
+
+    // Each device consumes its own frames. Local volume changes do not
+    // restart a sound or advance the other endpoint's cursor.
+    hit();
+    phones.render(std::span(local).first(1), .5f);
+    phones.render(std::span(local).subspan(1, 2), 1);
+    REQUIRE(local[0] == .25f && local[1] == -.25f && local[2] == .25f);
+    outgoing.fill(speech);
+    cable.process(std::span(outgoing).first(2), 0, 1);
+    REQUIRE(outgoing[0] == .5f && outgoing[1] == -.25f);
+    hit();
+    phones.render(local, 1);
+    REQUIRE(std::equal(local.begin(), local.end(), sound.begin()));
+    phones.render(local, 1);
+    REQUIRE(peak(local) == 0);
+}
+
+void differentClocks(const char* path) {
+    const auto clip = loadWav(path);
+    const auto at48 = convertRecording(clip.samples, clip.rate, 48000);
+    const auto at44 = convertRecording(clip.samples, clip.rate, 44100);
+    Mixer cable(at48);
+    EffectPlayer phones(at44);
+    cable.trigger();
+    phones.trigger();
+    std::array<float, 480> speech;
+    std::array<float, 294> headphones;
+    for (size_t i = 0; i < 350; ++i) {
+        speech.fill(.1f);
+        cable.process(speech, 1, .5f);
+        for (size_t j = 0; j < speech.size(); ++j)
+            REQUIRE(speech[j] == .1f + .5f * at48[i * speech.size() + j]);
+        for (size_t k = i * 3 / 2; k < (i + 1) * 3 / 2; ++k) {
+            headphones.fill(.1f);
+            phones.render(headphones, .25f);
+            for (size_t j = 0; j < headphones.size(); ++j)
+                REQUIRE(headphones[j] == .25f * at44[k * headphones.size() + j]);
+        }
+    }
+    phones.render(headphones, 1);
+    REQUIRE(peak(headphones) == 0);
+}
+
 void recovery() {
     MicBridge bridge(48000, 48000, 960);
     std::vector<float> input(960, .4f), block(480);
@@ -137,6 +206,8 @@ int main(int argc, char** argv) try {
     REQUIRE(argc == 2);
     clips(argv[1]);
     mixing();
+    effectsOnly();
+    differentClocks(argv[1]);
     recovery();
     for (int ppm : {-300, 300}) {
         drift(48000, 48000, ppm);

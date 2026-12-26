@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.24)
-project(Soundboy VERSION 0.2.0 LANGUAGES CXX)
+project(Soundboy VERSION 0.2.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-set(SOUNDBOY_VERSION "${PROJECT_VERSION}-poc.2")
+set(SOUNDBOY_VERSION "${PROJECT_VERSION}-poc.2.1")
 set(SOUNDBOY_COMMIT "local" CACHE STRING "Source revision")
 
 # Use miniaudio for WAV decoding and sample rate conversion. No runtime downloads.

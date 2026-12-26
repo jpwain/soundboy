@@ -85,6 +85,7 @@ class Dialog {
     std::unique_ptr<Session> active_;
     std::wstring previous_, status_, help_;
     Phase shown_ = Phase::done;
+    MonitorState shownMonitor_ = MonitorState::off;
     bool registered_ = false;
     unsigned copied_ = 0;
     const bool smoke_;
@@ -254,6 +255,33 @@ class Dialog {
         if (db == muteDb) return L"Muted";
         return (db > 0 ? L"+" : L"") + std::to_wstring(db) + L" dB";
     }
+    bool monitorChecked() const {
+        return IsDlgButtonChecked(window_, ID_MONITOR) == BST_CHECKED;
+    }
+    void monitorControls() {
+        const bool verify = active_ && active_->verify;
+        const bool available = !verify && (active_ ? active_->route.hasMonitor() : route().hasMonitor());
+        EnableWindow(GetDlgItem(window_, ID_MONITOR), available);
+        EnableWindow(GetDlgItem(window_, ID_MONITOR_GAIN), available && monitorChecked());
+        shownMonitor_ = active_ ? active_->monitorState.load() : MonitorState::off;
+        const wchar_t* state = L"Off";
+        if (verify) state = L"Paused for cable verification";
+        else if (!available) state = L"Choose headphones to monitor effects";
+        else if (monitorChecked()) {
+            switch (shownMonitor_) {
+            case MonitorState::off: state = L"Ready on Start"; break;
+            case MonitorState::opening: state = L"Opening headphones..."; break;
+            case MonitorState::ready: state = L"Live effects only"; break;
+            case MonitorState::failed: state = L"Unavailable. Toggle off and on to retry."; break;
+            }
+        }
+        text(ID_MONITOR_STATUS, state);
+        if (shownMonitor_ != MonitorState::ready) {
+            send(ID_MONITOR_METER, PBM_SETPOS);
+            text(ID_MONITOR_PEAK, L"-- dBFS");
+            if (active_) active_->stats.monitor.recent = 0;
+        }
+    }
     void liveStatus() {
         if (gain(ID_MIC_GAIN) == muteDb)
             status(L"Running - mic muted", L"Only the test sound goes to the cable. "
@@ -266,10 +294,12 @@ class Dialog {
         const auto m = gain(ID_MIC_GAIN), t = gain(ID_TEST_GAIN);
         text(ID_MIC_DB, gainLabel(m));
         text(ID_TEST_DB, gainLabel(t));
+        text(ID_MONITOR_DB, gainLabel(gain(ID_MONITOR_GAIN)));
         EnableWindow(GetDlgItem(window_, ID_MIC_GAIN), !IsDlgButtonChecked(window_, ID_MUTE));
         if (active_) {
             active_->micGain = m;
             active_->testGain = t;
+            active_->monitorGain = gain(ID_MONITOR_GAIN);
             if (shown_ == Phase::live) liveStatus();
         }
     }
@@ -305,6 +335,7 @@ class Dialog {
         send(id, CB_SETCURSEL, choice);
     }
     void buttons() {
+        monitorControls();
         const bool idle = !active_;
         const bool live = !idle && active_->phase == Phase::live && !active_->verify;
         const auto valid = [&](int id) { return send(id, CB_GETCURSEL) > 0; };
@@ -332,7 +363,7 @@ class Dialog {
                 L"Switch Windows playback to headphones before starting to avoid sending desktop audio.");
         else if (selected(ID_RETURN).id.empty() || selected(ID_PHONES).id.empty())
             status(L"Stopped", L"Choose a cable return and headphones to enable verification. "
-                L"You can still run the mixer. Stop or exit ends forwarding.");
+                L"Live monitoring only needs headphones. Stop or exit ends forwarding.");
         else status(L"Stopped", stoppedHelp);
         buttons();
     }
@@ -395,6 +426,8 @@ class Dialog {
             active_ = std::make_unique<Session>(std::move(selection), verify,
                                                gain(ID_MIC_GAIN), gain(ID_TEST_GAIN), sound_);
             if (!verify) {
+                active_->monitorGain = gain(ID_MONITOR_GAIN);
+                active_->setMonitoring(monitorChecked());
                 counts_ = {};
                 rendered_ = 0;
                 shortcutState_ = L"Not armed";
@@ -460,6 +493,9 @@ class Dialog {
         auto& stats = active_->stats;
         meter(ID_MIC_METER, ID_MIC_PEAK, stats.mic);
         meter(ID_MIX_METER, ID_MIX_PEAK, stats.mix);
+        if (shownMonitor_ != active_->monitorState) monitorControls();
+        if (shownMonitor_ == MonitorState::ready)
+            meter(ID_MONITOR_METER, ID_MONITOR_PEAK, stats.monitor);
         if (const auto limited = stats.limited.load(); limited > lastLimited_) {
             lastLimited_ = limited;
             warningTicks_ = 40;
@@ -474,6 +510,7 @@ class Dialog {
             << L"\r\nDefault recording: " << label(devices_.inputs, devices_.mic)
             << L"\r\nCommunications: " << label(devices_.inputs, devices_.communications)
             << L"\r\nDefault playback: " << label(devices_.outputs, devices_.speakers)
+            << L"\r\nMonitor effects checked: " << (monitorChecked() ? L"yes" : L"no")
             << L"\r\nSelected sound: " << (soundId_ == ID_COW ? L"Gaming cow" :
                                                  soundId_ == ID_CHECK ? L"Mic check" : L"Custom WAV")
             << L"\r\nShortcut: " << key().name
@@ -501,10 +538,14 @@ public:
             showTriggers();
             send(ID_MIC_GAIN, TBM_SETRANGEMAX, TRUE, 24 - muteDb);
             send(ID_TEST_GAIN, TBM_SETRANGEMAX, TRUE, 12 - muteDb);
+            send(ID_MONITOR_GAIN, TBM_SETRANGEMAX, TRUE, -muteDb);
             send(ID_MIC_GAIN, TBM_SETPOS, TRUE, -muteDb);
             send(ID_TEST_GAIN, TBM_SETPOS, TRUE, -6 - muteDb);
+            send(ID_MONITOR_GAIN, TBM_SETPOS, TRUE, -12 - muteDb);
+            CheckDlgButton(window, ID_MONITOR, BST_CHECKED);
             send(ID_MIC_METER, PBM_SETRANGE32, 0, 60);
             send(ID_MIX_METER, PBM_SETRANGE32, 0, 60);
+            send(ID_MONITOR_METER, PBM_SETRANGE32, 0, 60);
             for (const auto& k : keys)
                 send(ID_SHORTCUT, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(k.name));
             send(ID_SHORTCUT, CB_SETCURSEL, 0);
@@ -523,9 +564,11 @@ public:
                 CheckDlgButton(window, ID_MUTE, BST_UNCHECKED);
                 send(ID_MIC_GAIN, TBM_SETPOS, TRUE, 24 - muteDb);
                 ok &= gain(ID_MIC_GAIN) == 24;
-                for (int id = ID_MIC; id <= ID_MIDI_CLEAR; ++id) ok &= GetDlgItem(window, id) != nullptr;
+                for (int id = ID_MIC; id <= ID_MONITOR_STATUS; ++id) ok &= GetDlgItem(window, id) != nullptr;
                 guidance();
                 ok &= !IsWindowEnabled(GetDlgItem(window, ID_START));
+                ok &= monitorChecked() && gain(ID_MONITOR_GAIN) == -12;
+                ok &= !IsWindowEnabled(GetDlgItem(window, ID_MONITOR_GAIN));
                 devices_.inputs = {{L"mic", L"Microphone", {}, false}, {L"return", L"CABLE Output", {}, true}};
                 devices_.outputs = {{L"out", L"CABLE Input", {}, true}, {L"phones", L"Headphones", {}, false}};
                 populate(ID_MIC, L"mic");
@@ -536,6 +579,16 @@ public:
                 const auto r = route();
                 ok &= r.mic.id == L"mic" && r.output.id == L"out" &&
                       r.cableReturn.id == L"return" && r.headphones.id == L"phones";
+                ok &= r.hasMonitor() && IsWindowEnabled(GetDlgItem(window, ID_MONITOR_GAIN));
+                auto unsafe = r;
+                unsafe.headphones = r.output;
+                ok &= !unsafe.hasMonitor();
+                unsafe.headphones = {L"other", L"CABLE B", {}, true};
+                ok &= !unsafe.hasMonitor();
+                send(ID_MONITOR_GAIN, TBM_SETPOS, TRUE, 0);
+                ok &= gain(ID_MONITOR_GAIN) == muteDb && gain(ID_TEST_GAIN) == -6;
+                send(ID_MONITOR, BM_CLICK);
+                ok &= !monitorChecked() && !IsWindowEnabled(GetDlgItem(window, ID_MONITOR_GAIN));
                 ok &= IsWindowEnabled(GetDlgItem(window, ID_START)) &&
                       !IsWindowEnabled(GetDlgItem(window, ID_TEST)) &&
                       !IsWindowEnabled(GetDlgItem(window, ID_VERIFY));
@@ -571,6 +624,10 @@ public:
                 break;
             case ID_SCAN: scanMidi(); break;
             case ID_MIDI_CLEAR: clearMidi(); break;
+            case ID_MONITOR:
+                if (active_ && !active_->verify) active_->setMonitoring(monitorChecked());
+                monitorControls();
+                break;
             case ID_MUTE: gains(); break;
             case ID_LOAD: case ID_COW: case ID_CHECK: chooseSound(LOWORD(w)); break;
             case ID_REFRESH: refresh(); break;

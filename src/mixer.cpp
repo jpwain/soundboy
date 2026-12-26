@@ -141,12 +141,19 @@ void MicBridge::pull(std::span<float> dest) {
     if (!dest.empty()) last_ = dest.back();
 }
 
-Mixer::Mixer(std::vector<float> sound) : sound_(std::move(sound)) {}
+EffectPlayer::EffectPlayer(std::vector<float> sound) : sound_(std::move(sound)) {}
+
+void EffectPlayer::render(std::span<float> output, float gain) {
+    for (float& sample : output)
+        sample = std::clamp(next() * gain, -.98f, .98f);
+}
+
+Mixer::Mixer(std::vector<float> sound) : effect_(std::move(sound)) {}
 
 float Mixer::process(std::span<float> mic, float micGain, float testGain) {
     float soundPeak = 0;
     for (float& v : mic) {
-        const float test = cursor_ < sound_.size() ? sound_[cursor_++] : 0;
+        const float test = effect_.next();
         soundPeak = std::max(soundPeak, std::abs(test * testGain));
         const float sum = (std::isfinite(v) ? v : 0) * micGain + test * testGain;
         if (std::abs(sum) > .98f) ++limited;
