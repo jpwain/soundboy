@@ -2,6 +2,7 @@
 #include "ids.h"
 #include "clip.hpp"
 #include "mixer.hpp"
+#include "midi_input.hpp"
 
 #include <commdlg.h>
 
@@ -30,7 +31,7 @@ struct Shortcut {
 constexpr Shortcut keys[] = {
     {L"F8", 0, VK_F8}, {L"Alt + S", MOD_ALT, 'S'}, {L"F4", 0, VK_F4},
     {L"Num 0", 0, VK_NUMPAD0}, {L"Ctrl + Alt + F8", MOD_CONTROL | MOD_ALT, VK_F8},
-    {L"Button only", 0, 0}
+    {L"Key off", 0, 0}
 };
 
 Clip builtIn(int id) {
@@ -102,6 +103,110 @@ class Dialog {
         const auto index = size_t(send(ID_SHORTCUT, CB_GETCURSEL));
         return keys[index < std::size(keys) ? index : 0];
     }
+    std::vector<MidiPort> ports_;
+    MidiInput midi_;
+    MidiHistory history_;
+    TriggerCounts counts_;
+    std::wstring shortcutState_ = L"Not armed";
+    bool midiDirty_ = true, triggerDirty_ = true;
+    bool autoSelect_ = true;
+    unsigned flashTicks_ = 0, healthTicks_ = 0;
+    uint64_t rendered_ = 0;
+
+    void showMidi() {
+        midiDirty_ = false;
+        std::wstring state = midi_.status();
+        if (ports_.empty()) state = L"No MIDI inputs. Connect USB and rescan.";
+        text(ID_MIDI_STATUS, state);
+        text(ID_MIDI_COUNT, L"Events  " + std::to_wstring(history_.count)
+            + L"       Pad hits  " + std::to_wstring(history_.hits));
+        text(ID_MIDI_LAST, history_.lastHit ? L"Last hit    " + history_.lastHit->text()
+                                          : L"Last hit    --");
+        send(ID_VELOCITY, PBM_SETPOS, history_.lastHit ? history_.lastHit->value : 0);
+        send(ID_MIDI_ACTIVITY, PBM_SETPOS, flashTicks_ ? 100 : 0);
+        text(ID_MIDI_HISTORY, history_.log());
+        if (!midi_.connected())
+            text(ID_MIDI_HINT, L"Select your MIDI input. Choose Off to release the port for other apps.");
+        else if (history_.count && history_.newest().modeHint())
+            text(ID_MIDI_HINT, L"CC or program received. For note triggers, put the LPD8 in PAD mode.");
+        else if (!active_ || active_->phase != Phase::live)
+            text(ID_MIDI_HINT, L"Monitor only. Strike any pad to test MIDI. Click Start for sound.");
+        else
+            text(ID_MIDI_HINT, L"Live. Any Note On plays the selected sound. Releases and knobs are ignored.");
+    }
+    void clearMidi() {
+        history_ = {};
+        flashTicks_ = 0;
+        showMidi();
+    }
+    void selectPort() {
+        midi_.close();
+        const auto row = send(ID_MIDI_PORT, CB_GETCURSEL);
+        if (row > 0 && size_t(row) <= ports_.size()) midi_.open(window_, ports_[size_t(row) - 1]);
+        clearMidi();
+    }
+    void scanMidi() {
+        const auto row = send(ID_MIDI_PORT, CB_GETCURSEL);
+        const std::wstring prior = row > 0 && size_t(row) <= ports_.size()
+            ? ports_[size_t(row) - 1].name : L"";
+        midi_.close();
+        ports_ = MidiInput::enumerate();
+        send(ID_MIDI_PORT, CB_RESETCONTENT);
+        send(ID_MIDI_PORT, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Off"));
+        int choice = autoSelect_ ? findLpd8(ports_) + 1 : 0;
+        int matches = 0;
+        for (size_t i = 0; i < ports_.size(); ++i) {
+            const auto& p = ports_[i];
+            const auto name = std::to_wstring(p.index) + L"   " + p.name;
+            send(ID_MIDI_PORT, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+            if (p.name == prior) {
+                ++matches;
+                choice = int(i + 1);
+            }
+        }
+        if (matches > 1) choice = 0;
+        send(ID_MIDI_PORT, CB_SETCURSEL, choice);
+        selectPort();
+    }
+    void showTriggers() {
+        triggerDirty_ = false;
+        text(ID_TRIGGER_STATS, counts_.summary());
+        text(ID_TRIGGER_LAST, counts_.last.empty() ? L"Last trigger    --" : L"Last trigger    " + counts_.last);
+        text(ID_RENDERED, L"Mixer starts    " + std::to_wstring(rendered_) + L"\r\n" + shortcutState_);
+    }
+    void onTrigger(Source source, const MidiMessage* message = nullptr) {
+        const bool live = active_ && !active_->verify && active_->phase == Phase::live;
+        if (counts_.receive(source, live, message)) {
+            active_->trigger();
+            triggerDirty_ = true;
+        }
+    }
+    void onMidi(const MidiMessage& message) {
+        history_.add(message);
+        flashTicks_ = 6;
+        midiDirty_ = true;
+        onTrigger(Source::midi, &message);
+    }
+    void monitorTick() {
+        if (++healthTicks_ >= 20) {
+            healthTicks_ = 0;
+            if (!midi_.checkConnected()) midiDirty_ = true;
+        }
+        if (flashTicks_ && !--flashTicks_) send(ID_MIDI_ACTIVITY, PBM_SETPOS, 0);
+        if (midiDirty_) showMidi();
+        if (active_ && !active_->verify && rendered_ != active_->stats.triggers.load()) {
+            rendered_ = active_->stats.triggers.load();
+            triggerDirty_ = true;
+        }
+        if (triggerDirty_) showTriggers();
+    }
+    std::wstring triggerDiagnostics() const {
+        return L"Live trigger inputs: " + counts_.summary() + L"\r\nLast source: "
+             + (counts_.last.empty() ? L"--" : counts_.last)
+             + L"\r\nShortcut result: " + shortcutState_ + L"\r\n";
+    }
+
+
     void chooseSound(int id) {
         const bool custom = id == ID_LOAD;
         if (active_) return;
@@ -256,6 +361,10 @@ class Dialog {
         releaseKey();
         if (active_) {
             active_->stop();
+            if (!active_->verify) {
+                rendered_ = active_->stats.triggers.load();
+                showTriggers();
+            }
             previous_ = active_->diagnostics();
             active_.reset();
         }
@@ -266,6 +375,7 @@ class Dialog {
         text(ID_WARN, L"");
         lastLimited_ = warningTicks_ = 0;
         shown_ = Phase::done;
+        midiDirty_ = true;
         status(L"Stopped", stoppedHelp);
         buttons();
     }
@@ -283,6 +393,12 @@ class Dialog {
         try {
             active_ = std::make_unique<Session>(std::move(selection), verify,
                                                gain(ID_MIC_GAIN), gain(ID_TEST_GAIN), sound_);
+            if (!verify) {
+                counts_ = {};
+                rendered_ = 0;
+                shortcutState_ = L"Not armed";
+                showTriggers();
+            }
             shown_ = Phase::opening;
             status(L"Opening audio devices...", L"Press Stop or Esc to cancel.");
         } catch (const std::wstring& reason) {
@@ -302,6 +418,7 @@ class Dialog {
     }
     void tick() {
         if (copied_ && --copied_ == 0) text(ID_COPY, L"&Copy diagnostics");
+        monitorTick();
         if (!active_) return;
         const auto phase = active_->phase.load();
         if (phase == Phase::failed || phase == Phase::done) {
@@ -314,9 +431,15 @@ class Dialog {
         }
         if (shown_ != phase) {
             shown_ = phase;
+            midiDirty_ = true;
             if (phase == Phase::live) {
                 const auto& k = key();
                 registered_ = k.key && RegisterHotKey(window_, shortcut, k.modifiers | MOD_NOREPEAT, k.key);
+                const auto code = registered_ || !k.key ? 0 : GetLastError();
+                shortcutState_ = !k.key ? L"Keyboard shortcut disabled" : registered_ ?
+                    std::wstring(k.name) + L" registered" :
+                    std::wstring(k.name) + L" failed (Windows " + std::to_wstring(code) + L")";
+                triggerDirty_ = true;
                 text(ID_HOTKEY, !k.key ? L"Shortcut off" : registered_ ? L"Shortcut on" : L"Key busy");
                 liveStatus();
             } else if (phase == Phase::recording) {
@@ -354,6 +477,10 @@ class Dialog {
                                                  soundId_ == ID_CHECK ? L"Mic check" : L"Custom WAV")
             << L"\r\nShortcut: " << key().name
             << L"\r\nHotkey registered: " << (registered_ ? L"yes" : L"no") << L"\r\n";
+        out << triggerDiagnostics() << midi_.diagnostics()
+            << L"MIDI events / note hits: " << history_.count << L" / " << history_.hits << L"\r\n";
+        for (const auto& p : ports_) out << L"MIDI input " << p.index << L": " << p.name << L"\r\n";
+        if (history_.count) out << L"Recent MIDI events (newest first)\r\n" << history_.log();
         if (active_) out << active_->diagnostics();
         else if (!previous_.empty()) out << L"Last session\r\n" << previous_;
         for (const auto& e : devices_.inputs) out << L"Input: " << e.name << L"\r\n";
@@ -365,10 +492,12 @@ class Dialog {
 public:
     explicit Dialog(bool smoke) : smoke_(smoke) {}
 
-    INT_PTR handle(HWND window, UINT msg, WPARAM w, LPARAM) {
+    INT_PTR handle(HWND window, UINT msg, WPARAM w, LPARAM l) {
         switch (msg) {
         case WM_INITDIALOG:
             window_ = window;
+            send(ID_VELOCITY, PBM_SETRANGE32, 0, 127);
+            showTriggers();
             send(ID_MIC_GAIN, TBM_SETRANGEMAX, TRUE, 24 - muteDb);
             send(ID_TEST_GAIN, TBM_SETRANGEMAX, TRUE, 12 - muteDb);
             send(ID_MIC_GAIN, TBM_SETPOS, TRUE, -muteDb);
@@ -393,7 +522,7 @@ public:
                 CheckDlgButton(window, ID_MUTE, BST_UNCHECKED);
                 send(ID_MIC_GAIN, TBM_SETPOS, TRUE, 24 - muteDb);
                 ok &= gain(ID_MIC_GAIN) == 24;
-                for (int id = ID_MIC; id <= ID_CHECK; ++id) ok &= GetDlgItem(window, id) != nullptr;
+                for (int id = ID_MIC; id <= ID_MIDI_CLEAR; ++id) ok &= GetDlgItem(window, id) != nullptr;
                 guidance();
                 ok &= !IsWindowEnabled(GetDlgItem(window, ID_START));
                 devices_.inputs = {{L"mic", L"Microphone", {}, false}, {L"return", L"CABLE Output", {}, true}};
@@ -409,9 +538,22 @@ public:
                 ok &= IsWindowEnabled(GetDlgItem(window, ID_START)) &&
                       !IsWindowEnabled(GetDlgItem(window, ID_TEST)) &&
                       !IsWindowEnabled(GetDlgItem(window, ID_VERIFY));
+                // Exercise the visible MIDI monitor while stopped, before any mic is opened.
+                onMidi(*decodeMidi(0x642499));
+                onMidi(*decodeMidi(0x002499));
+                monitorTick();
+                ok &= history_.count == 2 && history_.hits == 1 && counts_.midi == 0;
+                ok &= send(ID_VELOCITY, PBM_GETPOS) == 100 && send(ID_MIDI_ACTIVITY, PBM_GETPOS) == 100;
+                wchar_t lines[512]{};
+                GetDlgItemTextW(window, ID_MIDI_HISTORY, lines, int(std::size(lines)));
+                const std::wstring_view log(lines);
+                ok &= log.find(L"Note Off") < log.find(L"Note On") && log.find(L"Vel 100") != log.npos;
+                clearMidi();
+                ok &= !history_.count && send(ID_VELOCITY, PBM_GETPOS) == 0;
                 EndDialog(window, ok ? 0 : 2);
                 return TRUE;
             }
+            scanMidi();
             refresh();
             SetTimer(window, 1, 50, nullptr);
             return TRUE;
@@ -420,12 +562,20 @@ public:
             case ID_MIC: case ID_OUTPUT: case ID_RETURN: case ID_PHONES:
                 if (HIWORD(w) == CBN_SELCHANGE) guidance();
                 break;
+            case ID_MIDI_PORT:
+                if (HIWORD(w) == CBN_SELCHANGE) {
+                    autoSelect_ = false;
+                    selectPort();
+                }
+                break;
+            case ID_SCAN: scanMidi(); break;
+            case ID_MIDI_CLEAR: clearMidi(); break;
             case ID_MUTE: gains(); break;
             case ID_LOAD: case ID_COW: case ID_CHECK: chooseSound(LOWORD(w)); break;
             case ID_REFRESH: refresh(); break;
             case ID_START: start(false); break;
             case ID_STOP: case IDCANCEL: stop(); break;
-            case ID_TEST: if (active_) active_->trigger(); break;
+            case ID_TEST: onTrigger(Source::button); break;
             case ID_VERIFY: start(true); break;
             case ID_COPY: diagnostics(); break;
             default: return FALSE;
@@ -434,13 +584,22 @@ public:
         case WM_TIMER: tick(); return TRUE;
         case WM_HSCROLL: gains(); return TRUE;
         case WM_HOTKEY:
-            if (w == shortcut && registered_ && active_) active_->trigger();
+            if (w == shortcut && registered_) onTrigger(Source::shortcut);
+            return TRUE;
+        case MM_MIM_DATA: case MM_MIM_MOREDATA: case MM_MIM_CLOSE:
+        case MM_MIM_ERROR: case MM_MIM_LONGERROR:
+            if (auto message = midi_.receive(msg, w, l)) onMidi(*message);
+            else if (msg != MM_MIM_DATA && msg != MM_MIM_MOREDATA) midiDirty_ = true;
             return TRUE;
         case WM_POWERBROADCAST:
-            if (w == PBT_APMSUSPEND) stop();
+            if (w == PBT_APMSUSPEND) {
+                midi_.close();
+                stop();
+            } else if (w == PBT_APMRESUMEAUTOMATIC) scanMidi();
             return TRUE;
         case WM_CLOSE:
             KillTimer(window, 1);
+            midi_.close();
             stop();
             EndDialog(window, 0);
             return TRUE;
