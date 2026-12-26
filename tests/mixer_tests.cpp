@@ -8,6 +8,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <thread>
 #include <stdexcept>
 
 using namespace soundboy;
@@ -24,10 +25,12 @@ void clips(const char* path) {
     REQUIRE(memory.samples == builtin.samples);
     auto resampled = convertRecording(builtin.samples, builtin.rate, 48000);
     REQUIRE(resampled.size() == 168000 && peak(resampled) > .7f);
-    Mixer mixer(resampled);
-    mixer.trigger();
+    PadBus pads;
+    pads.pads[0].replace(resampled);
+    Mixer mixer(pads, resampled.size());
+    pads.pads[0].trigger(1);
     std::vector<float> block(resampled.size(), .5f);
-    REQUIRE(mixer.process(block, 0, 1) > .7f);
+    REQUIRE(mixer.process(block, 0, 1, {}) > .7f);
     REQUIRE(block == resampled); // Mute only the microphone.
     auto reject = [&](std::span<const char> input) {
         try { decodeWav(std::as_bytes(input)); }
@@ -64,28 +67,30 @@ void mixing() {
     REQUIRE(peakDb(0) < -60 && peakDb(.01f) == -40 && peakDb(.5f) == -6);
     REQUIRE(gainFromDb(0) == 1 && gainFromDb(muteDb) == 0);
     REQUIRE(std::abs(gainFromDb(6) - 2) < .01f);
-    Mixer mixer({.4f, -.4f, .3f, -.3f});
+    PadBus pads;
+    pads.pads[0].replace({.4f, -.4f, .3f, -.3f});
+    Mixer mixer(pads, 480);
     std::array<float, 480> block{};
-    mixer.process(block, .8f, .5f);
+    mixer.process(block, .8f, .5f, {});
     REQUIRE(peak(block) == 0);
     block.fill(.25f);
-    mixer.process(block, .8f, .5f);
+    mixer.process(block, .8f, .5f, {});
     REQUIRE(std::abs(peak(block) - .2f) < .00001f);
-    mixer.trigger();
+    pads.pads[0].trigger(1);
     block.fill(.1f);
-    mixer.process(std::span(block).first(2), 2, .5f);
+    mixer.process(std::span(block).first(2), 2, .5f, {});
     REQUIRE(block[0] == .4f && block[1] == 0);
-    mixer.trigger();
+    pads.pads[0].trigger(1);
     block.fill(0);
-    mixer.process(block, 1, 1);
+    mixer.process(block, 1, 1, {});
     REQUIRE(block[0] == .4f && block[3] == -.3f && block[4] == 0);
-    mixer.trigger();
+    pads.pads[0].trigger(1);
     block.fill(.1f);
-    REQUIRE(mixer.process(block, 1, 0) == 0 && peak(block) == .1f);
+    REQUIRE(mixer.process(block, 1, 0, {}) == 0 && peak(block) == .1f);
     block.fill(2);
     block[0] = -2;
     block[1] = std::numeric_limits<float>::quiet_NaN();
-    mixer.process(block, 1, 1);
+    mixer.process(block, 1, 1, {});
     REQUIRE(block[0] == -.98f && block[1] == 0 && block[2] == .98f);
     REQUIRE(mixer.limited == 479);
 }
@@ -93,26 +98,28 @@ void mixing() {
 void effectsOnly() {
     constexpr float speech = .125f;
     const std::vector<float> sound{.5f, -.25f, .25f, .5f};
-    Mixer cable(sound);
-    EffectPlayer phones(sound);
+    PadBus send, localBus;
+    send.pads[0].replace(sound);
+    localBus.pads[0].replace(sound);
+    Mixer cable(send, 4), phones(localBus, 0);
     std::array<float, 4> outgoing{}, local{};
     outgoing.fill(speech);
     local.fill(speech); // Treat the headphone buffer as dirty on every wake.
-    cable.process(outgoing, 1, 1);
-    phones.render(local, 1);
+    cable.process(outgoing, 1, 1, {});
+    phones.monitor(local, 1, {});
     REQUIRE(peak(local) == 0 && peak(outgoing) == speech);
 
-    auto hit = [&] { cable.trigger(); phones.trigger(); };
+    auto hit = [&] { send.pads[0].trigger(1); localBus.pads[0].trigger(1); };
     hit();
-    cable.process(outgoing, 1, 0);
-    phones.render(local, gainFromDb(-12));
+    cable.process(outgoing, 1, 0, {});
+    phones.monitor(local, gainFromDb(-12), {});
     for (size_t i = 0; i < local.size(); ++i) {
         REQUIRE(outgoing[i] == speech);
         REQUIRE(std::abs(local[i] - sound[i] * .25118864f) < 1e-6f);
     }
     hit();
-    cable.process(outgoing, 1, .5f);
-    phones.render(local, 0);
+    cable.process(outgoing, 1, .5f, {});
+    phones.monitor(local, 0, {});
     REQUIRE(peak(local) == 0);
     for (size_t i = 0; i < outgoing.size(); ++i)
         REQUIRE(outgoing[i] == speech + .5f * sound[i]);
@@ -120,16 +127,16 @@ void effectsOnly() {
     // Each device consumes its own frames. Local volume changes do not
     // restart a sound or advance the other endpoint's cursor.
     hit();
-    phones.render(std::span(local).first(1), .5f);
-    phones.render(std::span(local).subspan(1, 2), 1);
+    phones.monitor(std::span(local).first(1), .5f, {});
+    phones.monitor(std::span(local).subspan(1, 2), 1, {});
     REQUIRE(local[0] == .25f && local[1] == -.25f && local[2] == .25f);
     outgoing.fill(speech);
-    cable.process(std::span(outgoing).first(2), 0, 1);
+    cable.process(std::span(outgoing).first(2), 0, 1, {});
     REQUIRE(outgoing[0] == .5f && outgoing[1] == -.25f);
     hit();
-    phones.render(local, 1);
+    phones.monitor(local, 1, {});
     REQUIRE(std::equal(local.begin(), local.end(), sound.begin()));
-    phones.render(local, 1);
+    phones.monitor(local, 1, {});
     REQUIRE(peak(local) == 0);
 }
 
@@ -137,26 +144,113 @@ void differentClocks(const char* path) {
     const auto clip = loadWav(path);
     const auto at48 = convertRecording(clip.samples, clip.rate, 48000);
     const auto at44 = convertRecording(clip.samples, clip.rate, 44100);
-    Mixer cable(at48);
-    EffectPlayer phones(at44);
-    cable.trigger();
-    phones.trigger();
+    PadBus send, localBus;
+    send.pads[0].replace(at48);
+    localBus.pads[0].replace(at44);
+    Mixer cable(send, 480), phones(localBus, 0);
+    send.pads[0].trigger(1);
+    localBus.pads[0].trigger(1);
     std::array<float, 480> speech;
     std::array<float, 294> headphones;
     for (size_t i = 0; i < 350; ++i) {
         speech.fill(.1f);
-        cable.process(speech, 1, .5f);
+        cable.process(speech, 1, .5f, {});
         for (size_t j = 0; j < speech.size(); ++j)
             REQUIRE(speech[j] == .1f + .5f * at48[i * speech.size() + j]);
         for (size_t k = i * 3 / 2; k < (i + 1) * 3 / 2; ++k) {
             headphones.fill(.1f);
-            phones.render(headphones, .25f);
+            phones.monitor(headphones, .25f, {});
             for (size_t j = 0; j < headphones.size(); ++j)
                 REQUIRE(headphones[j] == .25f * at44[k * headphones.size() + j]);
         }
     }
-    phones.render(headphones, 1);
+    phones.monitor(headphones, 1, {});
     REQUIRE(peak(headphones) == 0);
+}
+
+void board() {
+    for (unsigned note = 0; note < 128; ++note) {
+        auto pad = padForNote(note);
+        REQUIRE(bool(pad) == (note >= 36 && note <= 43));
+        if (pad) REQUIRE(*pad == note - 36);
+    }
+    PadBus bus;
+    Mixer mix(bus, 8);
+    Levels levels{};
+    std::array<float, 2> out{};
+    for (unsigned i = 0; i < padCount; ++i) {
+        bus.pads[i].replace({.0625f, .0625f, .125f, .125f, .125f});
+        bus.pads[i].trigger(i + 1);
+    }
+    levels[2] = muteDb;
+    mix.process(out, 0, 1, levels);
+    REQUIRE(mix.starts == 8 && mix.lastTick == 8 && mix.playing == 255);
+    REQUIRE(out[0] == .4375f && out[1] == .4375f);
+    // A queued replacement doesn't cut off the old hit. Replacing it
+    // again before a trigger plays only the latest successfully loaded clip.
+    bus.pads[0].replace({-.125f});
+    bus.pads[0].replace({-.25f});
+    bus.pads[1].trigger(9);
+    mix.process(out, 0, 1, levels);
+    REQUIRE(out[0] == .8125f && mix.starts == 9);
+    bus.pads[0].trigger(10);
+    mix.process(out, 0, 1, levels);
+    REQUIRE(out[0] == .5f && out[1] == .125f);
+    bus.silence();
+    out.fill(.25f);
+    mix.process(out, 1, 1, levels);
+    REQUIRE(mix.playing == 0 && peak(out) == .25f);
+    bus.pads[0].trigger(11);
+    bus.pads[0].trigger(12);
+    levels[0] = -6;
+    mix.monitor(out, .5f, levels);
+    REQUIRE(mix.lastTick == 12 && mix.starts == 11);
+    REQUIRE(out[0] == -.125f * gainFromDb(-6) && out[1] == 0);
+}
+
+void gateChecks() {
+    MicGate gate;
+    REQUIRE(!gate.update(5, true, false) && !gate.open);
+    REQUIRE(!gate.update(5, false, false));
+    REQUIRE(gate.update(5, true, false) && gate.open);
+    REQUIRE(gate.update(5, false, false) && !gate.open);
+    REQUIRE(gate.update(5, true, false) && gate.open);
+    REQUIRE(gate.update(6, true, false) && !gate.open);
+    gate.update(6, false, false);
+    REQUIRE(gate.update(6, true, false));
+    REQUIRE(gate.update(6, true, true) && !gate.open);
+    REQUIRE(!gate.update(6, true, false) && !gate.open);
+    REQUIRE(gate.update(0, false, false) && gate.open);
+    REQUIRE(gate.update(0, false, true) && !gate.open);
+    MicBridge bridge(48000, 48000, 960);
+    std::vector<float> input(960, .4f), block(480);
+    bridge.push(input);
+    bridge.pull(block);
+    REQUIRE(peak(block) > .3f);
+    bridge.closeGate();
+    bridge.pull(block);
+    REQUIRE(peak(block) == 0 && !bridge.buffered());
+}
+
+void swapStress() {
+    Pad pad;
+    std::atomic<bool> done{};
+    std::thread writer([&] {
+        for (int i = 1; i <= 50000; ++i) {
+            pad.replace(std::vector<float>(32, float(i)));
+            pad.trigger(i);
+        }
+        done = true;
+    });
+    bool valid = true;
+    do {
+        if (!pad.beginBlock()) continue;
+        std::array<float, 32> samples{};
+        pad.add(samples, 1);
+        for (float value : samples) valid &= value > 0 && value == samples.front();
+    } while (!done);
+    writer.join();
+    REQUIRE(valid);
 }
 
 void recovery() {
@@ -206,6 +300,9 @@ int main(int argc, char** argv) try {
     REQUIRE(argc == 2);
     clips(argv[1]);
     mixing();
+    board();
+    gateChecks();
+    swapStress();
     effectsOnly();
     differentClocks(argv[1]);
     recovery();

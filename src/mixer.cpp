@@ -141,23 +141,38 @@ void MicBridge::pull(std::span<float> dest) {
     if (!dest.empty()) last_ = dest.back();
 }
 
-EffectPlayer::EffectPlayer(std::vector<float> sound) : sound_(std::move(sound)) {}
-
-void EffectPlayer::render(std::span<float> output, float gain) {
-    for (float& sample : output)
-        sample = std::clamp(next() * gain, -.98f, .98f);
+void Mixer::effects(std::span<float> output, const Levels& levels) {
+    std::fill(output.begin(), output.end(), 0.f);
+    lastTick = playing = 0;
+    for (unsigned i = 0; i < padCount; ++i) {
+        auto& pad = bus_.pads[i];
+        if (auto hit = pad.beginBlock()) {
+            ++starts;
+            lastTick = std::max(lastTick, hit);
+        }
+        if (pad.playing()) {
+            playing |= 1u << i;
+            pad.add(output, gainFromDb(levels[i]));
+        }
+    }
 }
 
-Mixer::Mixer(std::vector<float> sound) : effect_(std::move(sound)) {}
+void Mixer::monitor(std::span<float> output, float gain, const Levels& levels) {
+    effects(output, levels);
+    for (float& sample : output)
+        sample = std::clamp(sample * gain, -.98f, .98f);
+}
 
-float Mixer::process(std::span<float> mic, float micGain, float testGain) {
+float Mixer::process(std::span<float> mic, float micGain, float fxGain, const Levels& levels) {
+    auto fx = std::span(scratch_).first(mic.size());
+    effects(fx, levels);
     float soundPeak = 0;
-    for (float& v : mic) {
-        const float test = effect_.next();
-        soundPeak = std::max(soundPeak, std::abs(test * testGain));
-        const float sum = (std::isfinite(v) ? v : 0) * micGain + test * testGain;
+    for (size_t i = 0; i < mic.size(); ++i) {
+        const float sample = fx[i] * fxGain;
+        soundPeak = std::max(soundPeak, std::abs(sample));
+        const float sum = (std::isfinite(mic[i]) ? mic[i] : 0) * micGain + sample;
         if (std::abs(sum) > .98f) ++limited;
-        v = std::clamp(sum, -.98f, .98f);
+        mic[i] = std::clamp(sum, -.98f, .98f);
     }
     return soundPeak;
 }

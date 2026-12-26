@@ -1,6 +1,7 @@
 #pragma once
 
 #include <miniaudio.h>
+#include "pads.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -40,6 +41,7 @@ public:
     void push(std::span<const float> frames);
     void pull(std::span<float> dest);
     void discontinuity();
+    void closeGate() { discontinuity(); last_ = 0; }
 
     size_t buffered() const { return count_; }
     double correction() const { return ppm_; }
@@ -59,27 +61,19 @@ private:
     float fade_ = 0, last_ = 0;
 };
 
-// Each render endpoint owns its own cursor in that endpoint's sample rate.
-// The local renderer has no microphone input and overwrites its entire buffer.
-class EffectPlayer {
-public:
-    explicit EffectPlayer(std::vector<float> sound);
-    void trigger() { cursor_ = 0; }
-    float next() { return cursor_ < sound_.size() ? sound_[cursor_++] : 0.f; }
-    void render(std::span<float> output, float gain);
-private:
-    std::vector<float> sound_;
-    size_t cursor_ = sound_.size();
-};
-
+// Each endpoint owns its own cursors and a preallocated mono scratch buffer.
 class Mixer {
 public:
-    explicit Mixer(std::vector<float> sound);
-    void trigger() { effect_.trigger(); }
-    float process(std::span<float> mic, float micGain, float testGain);
-    uint64_t limited = 0;
+    Mixer(PadBus& bus, size_t maxFrames) : bus_(bus), scratch_(maxFrames) {}
+    float process(std::span<float> mic, float micGain, float fxGain, const Levels& levels);
+    void monitor(std::span<float> output, float gain, const Levels& levels);
+    uint64_t limited = 0, starts = 0;
+    int64_t lastTick = 0;
+    unsigned playing = 0;
 private:
-    EffectPlayer effect_;
+    void effects(std::span<float> output, const Levels& levels);
+    PadBus& bus_;
+    std::vector<float> scratch_;
 };
 
 } // namespace soundboy

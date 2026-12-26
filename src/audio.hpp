@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include "pads.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -22,6 +23,11 @@ struct Devices {
 };
 
 Devices enumerate();
+struct RouteCheck {
+    std::wstring recording, communications;
+    int playbackLevel = -1, returnLevel = -1; // percent, zero if muted, -1 if unknown
+};
+RouteCheck inspectRoute(const std::wstring& playback, const std::wstring& capture);
 std::wstring errorText(HRESULT result);
 
 struct Route {
@@ -35,6 +41,14 @@ enum class Phase { opening, live, recording, playback, done, failed };
 enum class MonitorState { off, opening, ready, failed };
 
 struct Clip;
+using Sample = std::shared_ptr<const Clip>;
+using Bank = std::array<Sample, padCount>;
+
+struct Board {
+    Bank clips{};
+    Levels levels{};
+    unsigned selected = 0;
+};
 
 struct PeakMeter {
     std::atomic<float> recent{}, maximum{};
@@ -52,12 +66,18 @@ struct Stats {
 
 class Session {
 public:
-    Session(Route route, bool verify, int micDb, int soundDb, std::shared_ptr<const Clip> clip);
+    Session(Route route, bool verify, int micDb, int soundDb, const Board& board, int gateKey);
     ~Session();
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
     void stop();
-    void trigger();
+    void trigger(unsigned pad);
+    void silence();
+    void replace(unsigned pad, Sample clip);
+    std::array<std::atomic<int>, padCount> padGain{};
+    std::atomic<int> holdKey;
+    std::atomic<bool> micOpen{};
+    std::atomic<unsigned> playing{};
     void setMonitoring(bool enabled);
     std::wstring diagnostics();
 
@@ -75,13 +95,20 @@ private:
     void run();
     void monitorWorker();
     void describe(std::wstring line);
-    std::shared_ptr<const Clip> clip_;
+    Levels levels() const;
+    struct Destination {
+        unsigned rate = 0;
+        PadBus bus;
+    };
+    void prepare(Destination& dest, unsigned rate);
+    std::mutex preparation_;
+    Destination cable_, phones_;
+    Bank clips_;
+    const unsigned verifyPad_;
     HANDLE cancel_;
     std::thread thread_;
     HANDLE monitorCancel_ = nullptr;
     std::thread monitorThread_;
-    std::atomic<bool> monitorHit_{false};
-    std::atomic<int64_t> triggerTick_{};
     std::mutex infoLock_;
     std::wstring formats_;
 };

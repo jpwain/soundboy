@@ -3,6 +3,7 @@
 #include "clip.hpp"
 
 #include <audioclient.h>
+#include <endpointvolume.h>
 #include "format.hpp"
 #include <avrt.h>
 #include <initguid.h>
@@ -254,6 +255,23 @@ Devices enumerate() {
             defaultId(devices.Get(), eRender, eConsole)};
 }
 
+RouteCheck inspectRoute(const std::wstring& playback, const std::wstring& capture) {
+    auto devices = enumerator();
+    auto percent = [&](const std::wstring& id) -> int {
+        ComPtr<IMMDevice> endpoint;
+        ComPtr<IAudioEndpointVolume> volume;
+        BOOL muted = FALSE;
+        float level = 0;
+        if (id.empty() || FAILED(devices->GetDevice(id.c_str(), &endpoint)) ||
+            FAILED(endpoint->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr,
+                                      reinterpret_cast<void**>(volume.GetAddressOf()))) ||
+            FAILED(volume->GetMute(&muted)) || FAILED(volume->GetMasterVolumeLevelScalar(&level))) return -1;
+        return muted ? 0 : int(std::lround(level * 100));
+    };
+    return {defaultId(devices.Get(), eCapture, eConsole),
+            defaultId(devices.Get(), eCapture, eCommunications), percent(playback), percent(capture)};
+}
+
 void PeakMeter::observe(float level) {
     // The UI exchanges recent for zero on every tick, independently of the session maximum.
     float previous = recent.load(std::memory_order_relaxed);
@@ -261,10 +279,12 @@ void PeakMeter::observe(float level) {
     if (level > maximum.load(std::memory_order_relaxed)) maximum.store(level, std::memory_order_relaxed);
 }
 
-Session::Session(Route selection, bool record, int micDb, int soundDb, std::shared_ptr<const Clip> clip)
-    : route(std::move(selection)), verify(record), micGain(micDb), testGain(soundDb), clip_(std::move(clip)),
+Session::Session(Route selection, bool record, int micDb, int soundDb, const Board& board, int gateKey)
+    : holdKey(gateKey), route(std::move(selection)), verify(record), micGain(micDb), testGain(soundDb),
+      clips_(board.clips), verifyPad_(board.selected),
       cancel_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
     if (!cancel_) check(HRESULT_FROM_WIN32(GetLastError()), L"Stop event");
+    for (unsigned i = 0; i < padCount; ++i) padGain[i] = board.levels[i];
     try { thread_ = std::thread(&Session::worker, this); }
     catch (...) { CloseHandle(cancel_); throw; }
 }
@@ -280,12 +300,54 @@ void Session::stop() {
     if (thread_.joinable()) thread_.join();
 }
 
-void Session::trigger() {
-    if (phase != Phase::live) return;
-    triggerTick_ = ticks();
+Levels Session::levels() const {
+    Levels result;
+    for (unsigned i = 0; i < padCount; ++i) result[i] = padGain[i].load(std::memory_order_relaxed);
+    return result;
+}
+
+namespace {
+std::vector<float> prepareSample(const Sample& clip, unsigned rate) {
+    if (!clip || !rate) return {};
+    auto samples = convertRecording(clip->samples, clip->rate, rate);
+    if (samples.empty()) throw std::runtime_error("The WAV is too short for this output.");
+    return samples;
+}
+}
+
+// This mutex is used only during endpoint setup and edits, never in a render loop.
+void Session::prepare(Destination& dest, unsigned rate) {
+    std::lock_guard lock(preparation_);
+    for (unsigned i = 0; i < padCount; ++i)
+        dest.bus.pads[i].replace(prepareSample(clips_[i], rate));
+    dest.rate = rate;
+}
+
+void Session::replace(unsigned pad, Sample clip) {
+    std::lock_guard lock(preparation_);
+    auto cable = prepareSample(clip, cable_.rate);
+    auto monitor = prepareSample(clip, phones_.rate);
+    clips_[pad] = std::move(clip);
+    cable_.bus.pads[pad].replace(std::move(cable));
+    phones_.bus.pads[pad].replace(std::move(monitor));
+    if (!clips_[pad]) {
+        cable_.bus.pads[pad].silence();
+        phones_.bus.pads[pad].silence();
+    }
+}
+
+void Session::silence() {
+    cable_.bus.silence();
+    phones_.bus.silence();
+}
+
+void Session::trigger(unsigned pad) {
+    if (phase != Phase::live || pad >= padCount || !clips_[pad]) return;
+    auto tick = ticks();
+    cable_.bus.pads[pad].trigger(tick);
     const auto state = monitorState.load();
     if (state == MonitorState::ready || state == MonitorState::opening)
-        monitorHit_ = true;
+        phones_.bus.pads[pad].trigger(tick);
 }
 
 // Called by the dialog thread only. Opening, servicing and losing the
@@ -296,7 +358,8 @@ void Session::setMonitoring(bool enabled) {
         if (monitorThread_.joinable()) monitorThread_.join();
         if (monitorCancel_) CloseHandle(monitorCancel_);
         monitorCancel_ = nullptr;
-        monitorHit_ = false;
+        phones_.bus.silence();
+        phones_.rate = 0;
         monitorState = MonitorState::off;
         return;
     }
@@ -322,28 +385,27 @@ void Session::monitorWorker() {
         auto devices = enumerator();
         Stream phones(devices.Get(), route.headphones, false);
         describe(phones.info(L"Local effects"));
-        EffectPlayer effect(convertRecording(clip_->samples, clip_->rate, phones.format.rate));
+        prepare(phones_, phones.format.rate);
+        Mixer monitor(phones_.bus, phones.frames);
         HANDLE waits[] = {cancel_, monitorCancel_, phones.event()};
         if (WaitForMultipleObjects(2, waits, FALSE, 0) != WAIT_TIMEOUT) return;
         Priority priority;
         phones.start();
         monitorState = MonitorState::ready;
+        const auto previous = stats.monitorTriggers.load();
         auto lastWrite = GetTickCount64();
         for (;;) {
             const auto event = WaitForMultipleObjects(3, waits, FALSE, 2000);
             if (event == WAIT_OBJECT_0 || event == WAIT_OBJECT_0 + 1) return;
             if (event != WAIT_OBJECT_0 + 2 || GetTickCount64() - lastWrite >= 2000)
                 throw std::wstring(L"Headphones stopped responding.");
-            bool hit = false;
             const auto written = phones.render([&](std::span<float> block, UINT32) {
-                hit = monitorHit_.exchange(false);
-                if (hit) effect.trigger();
-                effect.render(block, gainFromDb(monitorGain));
+                monitor.monitor(block, gainFromDb(monitorGain), levels());
                 stats.monitor.observe(peak(block));
             });
             if (written) {
                 lastWrite = GetTickCount64();
-                if (hit) ++stats.monitorTriggers;
+                stats.monitorTriggers = previous + monitor.starts;
             }
         }
     } catch (const std::wstring& error) {
@@ -413,11 +475,10 @@ void Session::run() {
             unsigned(std::ceil(double(output.period) * mic.format.rate / rate)) + mic.period);
         stats.target = target;
         MicBridge bridge(mic.format.rate, rate, target);
-        if (!clip_) throw std::wstring(L"Choose a WAV file.");
-        Mixer mixer(convertRecording(clip_->samples, clip_->rate, rate));
-        describe(L"Test sound: " + std::to_wstring(clip_->rate) + L" Hz, "
-                 + std::to_wstring(clip_->samples.size() * 1000 / clip_->rate) + L" ms"
-                 + (clip_->truncated ? L" (first ten seconds)" : L"") + L"\r\n");
+        prepare(cable_, rate);
+        Mixer mixer(cable_.bus, output.frames);
+        MicGate gate;
+        bool discardCapture = false;
         size_t saved = 0;
         bool haveMic = false, automaticHit = verify;
         HANDLE waits[] = {cancel_, output.event(), mic.event(), cable ? cable->event() : nullptr};
@@ -435,6 +496,17 @@ void Session::run() {
             if (event == WAIT_OBJECT_0) return;
             if (event == WAIT_FAILED) check(HRESULT_FROM_WIN32(GetLastError()), L"Audio wait");
             const auto begin = ticks();
+            // Poll only the configured hold key. No hook, input suppression,
+            // dialog timer or dependency on which app has keyboard focus.
+            const int key = holdKey.load();
+            const int micDb = micGain.load();
+            const bool down = key && (GetAsyncKeyState(key) & 0x8000);
+            if (gate.update(key, down, micDb <= muteDb)) {
+                // Never forward a previous interval from the speech FIFO.
+                bridge.closeGate();
+                discardCapture = gate.open && key;
+                micOpen = gate.open;
+            }
             // Service any mic packet already available when a render wake wins.
             if (event == WAIT_OBJECT_0 + 1 || event == WAIT_OBJECT_0 + 2) {
                 if (mic.capture([&](std::span<const float> data, bool gap) {
@@ -444,22 +516,28 @@ void Session::run() {
                     }
                     haveMic = true;
                     stats.mic.observe(peak(data));
-                    bridge.push(data);
-                })) lastMic = begin;
+                    if (gate.open && !discardCapture) bridge.push(data);
+                })) {
+                    lastMic = begin;
+                    discardCapture = false;
+                }
             }
 
             if (event == WAIT_OBJECT_0 + 1) {
                 int64_t hit = 0;
                 const auto written = output.render([&](std::span<float> block, UINT32 padding) {
                     if (!padding && stats.calls > 0) ++stats.emptyRenders;
-                    bridge.pull(block);
-                    hit = triggerTick_.exchange(0);
-                    if (hit || (automaticHit && saved >= clipRate)) {
-                        mixer.trigger();
+                    if (gate.open) bridge.pull(block);
+                    else std::fill(block.begin(), block.end(), 0.f);
+                    if (automaticHit && saved >= clipRate) {
+                        cable_.bus.pads[verifyPad_].trigger(begin);
                         automaticHit = false;
-                        ++stats.triggers;
                     }
-                    stats.test.observe(mixer.process(block, gainFromDb(micGain), gainFromDb(testGain)));
+                    stats.test.observe(mixer.process(block, gate.open ? gainFromDb(micDb) : 0.f,
+                                                     gainFromDb(testGain), levels()));
+                    stats.triggers = mixer.starts;
+                    playing = mixer.playing;
+                    if (!verify) hit = mixer.lastTick;
                     stats.mix.observe(peak(block));
                 });
                 if (written) {
@@ -505,6 +583,8 @@ void Session::run() {
 std::wstring Session::diagnostics() {
     std::wostringstream out;
     out << L"Mic: " << route.mic.name << L"\r\nOutput: " << route.output.name << L"\r\n";
+    out << L"Voice hold key (Windows VK, 0 always on): " << holdKey
+        << L", mic passing at last capture: " << (micOpen ? L"yes" : L"no") << L"\r\n";
     if (verify) out << L"Return: " << route.cableReturn.name
                     << L"\r\nHeadphones: " << route.headphones.name << L"\r\n";
     else out << L"Local effects device: " << (route.hasMonitor() ? route.headphones.name : L"None")
@@ -516,8 +596,8 @@ std::wstring Session::diagnostics() {
         out << formats_;
     }
     const auto calls = stats.calls.load();
-    out << L"Current gain mic/test: " << gainText(micGain) << L" / " << gainText(testGain)
-        << L"\r\nSession peaks (mic before gain / test after gain / output): "
+    out << L"Current gain mic/FX: " << gainText(micGain) << L" / " << gainText(testGain)
+        << L"\r\nSession peaks (mic before gain / FX after gain / output): "
         << levelText(stats.mic.maximum) << L" / " << levelText(stats.test.maximum)
         << L" / " << levelText(stats.mix.maximum);
     if (verify) out << L"\r\nCable return peak: " << levelText(stats.cable.maximum);

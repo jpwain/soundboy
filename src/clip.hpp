@@ -7,7 +7,7 @@
 
 namespace soundboy {
 
-// Decoded before arming. The source file can be moved or removed afterwards.
+// Decoded outside the render loops. Restoring a saved slot needs its source file.
 struct Clip {
     std::vector<float> samples;
     unsigned rate;
