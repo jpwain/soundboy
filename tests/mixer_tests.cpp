@@ -222,6 +222,26 @@ void gateChecks() {
     REQUIRE(!gate.update(6, true, false) && !gate.open);
     REQUIRE(gate.update(0, false, false) && gate.open);
     REQUIRE(gate.update(0, false, true) && !gate.open);
+    // A closed gate and hard mute cut speech while one pad plays
+    // continuously through press, release and a change to Always on.
+    PadBus bus;
+    Mixer mixer(bus, 1);
+    bus.pads[1].replace({.1f, .2f, .3f, .4f, .5f, .6f});
+    bus.pads[1].trigger(1);
+    const auto frame = [&](int key, bool held, bool muted, float expected) {
+        gate.update(key, held, muted);
+        std::array<float, 1> speech{.25f};
+        mixer.process(speech, gate.open ? 1.f : 0.f, 1.f, {});
+        REQUIRE(std::abs(speech[0] - expected) < .00001f);
+    };
+    frame(5, false, false, .1f);
+    frame(5, true, false, .45f);
+    frame(5, false, false, .3f);
+    frame(5, true, true, .4f);
+    frame(0, false, false, .75f);
+    frame(0, false, true, .6f);
+    REQUIRE(mixer.starts == 1);
+
     MicBridge bridge(48000, 48000, 960);
     std::vector<float> input(960, .4f), block(480);
     bridge.push(input);

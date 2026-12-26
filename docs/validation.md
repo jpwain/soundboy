@@ -2,7 +2,7 @@
 
 [Overview](README.md) · [Route details](routing.md) · [Engine contract](design.md)
 
-**Peer confirmation and sustained testing are pending.** Start with the [PoC 2.1 user guide](../README.md). The local gate is a clear, isolated recording of the actual cable return. The integration gate is ordinary speech and a recognizable test sound at a consenting remote listener. Soundboy never manages a game's voice transmission. The no-code test below is an optional baseline for isolating a routing failure.
+**TF2 reception was confirmed on the target PC with PoC 2.1.** Sustained tests and the new gate still need Windows field testing. Start with the [PoC 3 user guide](../README.md). The local gate is a clear, isolated recording of the actual cable return. The integration gate is ordinary speech and a recognizable test sound at a consenting remote listener. Soundboy never manages a game's voice transmission. The no-code test below is an optional baseline for isolating a routing failure.
 
 ## PoC 1 · Standalone mixer
 
@@ -18,7 +18,7 @@ The first field test on 0.1.0 launched successfully with working meters and appa
 
 ## PoC 2 · MIDI pad test
 
-On 0.1.1 the tester confirmed speech and the gaming cow in Steam’s mic test using the on-screen button. Keyboard triggering was unreliable. A powered controller alone does not establish that the app receives MIDI. TF2 peer reception remains unconfirmed.
+On 0.1.1 the tester confirmed speech and the gaming cow in Steam’s mic test using the on-screen button. Keyboard triggering was unreliable. A powered controller alone does not establish that the app receives MIDI. TF2 peer reception was still unconfirmed at this stage.
 
 - Run the [LPD8 test](../README.md#test-your-akai-lpd8) while stopped. Test all eight pads and a knob, watching channel, note number, velocity and releases. Confirm that no sound starts. Switch pad modes and check that CC and Program Change appear without triggering.
 - Start live mixing and compare one button click, one shortcut and one pad hit several seconds apart. Compare source counts against mixer starts. Repeat in Steam’s test with Soundboy minimized, then with a TF2 peer using the ordinary talk key. Stop and confirm that only the monitor counts change on the next hit.
@@ -26,11 +26,23 @@ On 0.1.1 the tester confirmed speech and the gaming cow in Steam’s mic test us
 
 ## PoC 2.1 · Local monitoring
 
-The PoC 2 field test observed channel 1 Note On and Note Off pairs across all eight LPD8 pads. The bottom row sent notes 36–39 and the top row sent 40–43, left to right. The final screenshot showed 22 live MIDI triggers and 22 mixer starts. This confirms event dispatch through the mixer. Local monitoring and the game peer path still need a hardware test.
+The PoC 2 field test observed channel 1 Note On and Note Off pairs across all eight LPD8 pads. The bottom row sent notes 36–39 and the top row sent 40–43, left to right. The final screenshot showed 22 live MIDI triggers and 22 mixer starts. This confirms event dispatch through the mixer. The following test covered local monitoring and the game path.
 
 - Disable Windows Listen and Steam mic playback. Speak with Soundboy running. Expect input and mix activity, no local speech and no local meter activity. Trigger each built-in and a WAV using a pad or button. Check the effect once on headphones and on a separate cable recording.
 - While playing, adjust local volume and disable monitoring. The cable level must stay constant. Set FX to cable to mute and restore monitoring. On a new hit, expect locally audible effects and only speech on the cable.
 - Verify that **Record & play back 5 seconds** produces no live headphone cue, followed by one replay of the mic and effect. Test rapid retriggers, stop, changing the headphone format and unplugging the monitor device while live. Verify that a monitor-only failure leaves the cable running.
+
+### Field result on Windows build 26300
+
+The tester heard the effects locally on 0.2.1. In TF2, listeners initially heard speech despite Soundboy mic mute and heard no effects. Both Windows recording defaults were FrontMic while Steam selected CABLE Output. Nine MIDI hits reached the live mix with no limiting or underruns. A separate five-second check measured −2 dBFS at the mix and −17 dBFS on return. CABLE Input was 100 and CABLE Output was 37. Changing recording defaults and levels together resolved TF2 audio according to the tester. Neither the exact role used by TF2 nor the contribution of each change was isolated.
+
+## PoC 3 · Board and voice gate
+
+1. Check the eight pad lights while stopped. Assign distinct clips to two pads and trigger together while live. Expect overlap, restart on a same-pad hit and stable local volume as cable FX gain moves. Check empty pads, a knob, releases and an out-of-range note for silence.
+2. Replace a playing pad while speaking, strike another pad in the file picker, cancel a change and try a broken WAV. Expect continuous speech, an uninterrupted previous tail and the new sound on its next hit. Stop all effects during two tails and confirm speech continues.
+3. Close and relaunch. Confirm stopped state, assignments, gains, endpoint IDs and mode. Repeat with a WAV moved away and a physical device disconnected. Expect no substitution for the missing sample or device.
+4. Follow the [voice gate test](../README.md#send-effects-without-holding-the-tf2-talk-key). Test Mouse 4 and a spare keyboard key with the game focused, then minimize Soundboy. Confirm that a press held through Start needs release and a fresh press, mute overrides hold and releasing mid-effect cuts only speech. In Always on, verify speech and effects with ordinary TF2 push-to-talk. Test continuous game transmission privately and turn it off afterwards.
+5. Repeat under gameplay load and copy diagnostics after any failure. Check for low Windows cable levels and verify that custom WAV names and paths stay out of the clipboard report.
 
 ## Gate A · No-code route test
 

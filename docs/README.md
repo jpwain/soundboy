@@ -1,16 +1,16 @@
 # Windows 11 MIDI soundboard · Phase 0 research
 
-Research snapshot · 25 December 2026 · Windows 11 desktop · Updated for [PoC 2.1](../README.md). First field observations are in the [test log](validation.md#poc-1--standalone-mixer).
+Research snapshot · 25 December 2026 · Windows 11 desktop · Updated for [PoC 3](../README.md). First field observations are in the [test log](validation.md#poc-1--standalone-mixer).
 
-## Decisions for the first executable
+## Current executable
 
-Soundboy supplies a microphone signal. It mixes a physical mic and a selected sound into VB-CABLE. Steam, TF2 and other consumers control transmission, including push-to-talk. Soundboy never inspects talk keys, automates bindings, hooks a game or changes system defaults. The local verification test captures the actual cable return for five seconds in memory, stops forwarding and plays it back once. Live local monitoring plays effects only on the selected headphones with independent gain. Stopping or crashing ends forwarding.
+Soundboy supplies a microphone signal. It mixes a physical mic and up to eight simultaneous pads into VB-CABLE. Steam, TF2 and other consumers control transmission, including push-to-talk. In the optional Hold to talk mode Soundboy checks one configured button to gate only the physical mic. It never automates bindings, hooks a game or changes system defaults. The local verification test captures the actual cable return for five seconds in memory, stops forwarding and plays it back once. Live local monitoring plays effects only on the selected headphones with independent gain. Stopping or crashing ends forwarding.
 
-Deploy one Windows 11 x64 EXE built with C++20, CMake, MSVC and GitHub Actions. Install VB-CABLE separately. Test Steam's input selector first and confirm the result independently in TF2. PoC 2.1 monitors one MIDI input and triggers one selected WAV or embedded clip from any pad. Sample banks, polyphony and repeat are later work. The sections below retain the wider V1 research.
+Deploy one Windows 11 x64 EXE built with C++20, CMake, MSVC and GitHub Actions. Install VB-CABLE separately. Test Steam's input selector first and confirm the result independently in TF2. The PoC 2.1 tester confirmed TF2 reception after changing Windows recording defaults and levels. PoC 3 maps the observed LPD8 notes 36–43 to eight editable slots. It saves the board and voice controls locally. Hold-to-repeat remains future work. The sections below retain the wider V1 research.
 
 ## Decision in brief
 
-**Prove the cable route before building a sampler.** Use the first executable or ordinary Windows playback and recording tools. Confirm that another player hears both a live voice and a short transient, and never hears game audio. Repeat with the real headset, push-to-talk and gaming load. If that fails, changing the sampler or its language is unlikely to help.
+**Initial milestone, achieved on the target PC.** Use the first executable or ordinary Windows playback and recording tools. Confirm that another player hears both a live voice and a short transient, and never hears game audio. Repeat with the real headset, push-to-talk and gaming load. If that fails, changing the sampler or its language is unlikely to help.
 
 The distinction that drives the design is who owns the recording endpoint. WASAPI lets the app exchange audio with an endpoint. Its loopback mode records a render mix. A cable provides a separate recording endpoint that an unmodified game can open. [Microsoft on WASAPI](https://learn.microsoft.com/en-us/windows/win32/coreaudio/wasapi) · [Loopback recording](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) · [VB-CABLE signal direction](https://vb-audio.com/Cable/)
 

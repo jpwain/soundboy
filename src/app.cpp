@@ -94,7 +94,6 @@ class Dialog {
     unsigned playing_ = 0;
     const std::vector<HoldChoice> choices_ = holdChoices();
     std::wstring gateText_, routing_;
-    RouteCheck check_;
     uint64_t lastLimited_ = 0;
     unsigned warningTicks_ = 0;
     std::unique_ptr<Session> active_;
@@ -143,6 +142,8 @@ class Dialog {
         text(ID_MIDI_HISTORY, history_.log());
         if (!midi_.connected())
             text(ID_MIDI_HINT, L"Select your MIDI input. Choose Off to release the port for other apps.");
+        else if (history_.lastHit && !padForNote(history_.lastHit->number))
+            text(ID_MIDI_HINT, L"Last note is outside the board. Use notes 36-43.");
         else if (!history_.hits && history_.count && history_.newest().modeHint())
             text(ID_MIDI_HINT, L"Knobs send CC. Use PAD mode for notes.");
         else if (!active_ || active_->phase != Phase::live)
@@ -542,18 +543,18 @@ class Dialog {
         const auto output = selected(ID_OUTPUT).id;
         const auto capture = selected(ID_RETURN).id;
         try {
-            check_ = inspectRoute(output, capture);
-            devices_.mic = check_.recording;
-            devices_.communications = check_.communications;
+            const auto check = inspectRoute(output, capture);
+            devices_.mic = check.recording;
+            devices_.communications = check.communications;
             auto percent = [](int v) { return v < 0 ? L"?" : std::to_wstring(v) + L"%"; };
             if (capture.empty() || output.empty()) routing_ = L"Select both cable endpoints to check routing.";
             else {
-                routing_ = capture == check_.recording && capture == check_.communications ?
+                routing_ = capture == check.recording && capture == check.communications ?
                     L"Both Windows recording defaults match the cable." :
                     L"Check TF2 input. A Windows recording default differs.";
-                routing_ += L"\r\nCable In " + percent(check_.playbackLevel) + L"     Out " + percent(check_.returnLevel);
-                if ((check_.playbackLevel >= 0 && check_.playbackLevel < 80) ||
-                    (check_.returnLevel >= 0 && check_.returnLevel < 80))
+                routing_ += L"\r\nCable In " + percent(check.playbackLevel) + L"     Out " + percent(check.returnLevel);
+                if ((check.playbackLevel >= 0 && check.playbackLevel < 80) ||
+                    (check.returnLevel >= 0 && check.returnLevel < 80))
                     routing_ += L"    Check low cable level.";
             }
         } catch (...) { routing_ = L"Windows audio levels unavailable."; }
@@ -853,12 +854,18 @@ public:
                 onMidi(*decodeMidi(0x002499));
                 monitorTick();
                 ok &= flashes_[0] && !flashes_[7];
+                ok &= board_.selected == 0;
                 ok &= history_.count == 2 && history_.hits == 1 && counts_.midi == 0;
                 ok &= send(ID_VELOCITY, PBM_GETPOS) == 100 && send(ID_MIDI_ACTIVITY, PBM_GETPOS) == 100;
                 wchar_t lines[512]{};
                 GetDlgItemTextW(window, ID_MIDI_HISTORY, lines, int(std::size(lines)));
                 const std::wstring_view log(lines);
                 ok &= log.find(L"Note Off") < log.find(L"Note On") && log.find(L"Vel 100") != log.npos;
+                for (unsigned i = 0; i < padCount; ++i) {
+                    onMidi(*decodeMidi(0x010090 | ((firstNote + i) << 8)));
+                    ok &= flashes_[i] && board_.selected == 0;
+                }
+                ok &= counts_.midi == 0;
                 clearMidi();
                 ok &= !history_.count && send(ID_VELOCITY, PBM_GETPOS) == 0;
                 EndDialog(window, ok ? 0 : 2);
@@ -880,6 +887,7 @@ public:
         }
         case WM_COMMAND:
             if (LOWORD(w) >= ID_PAD_FIRST && LOWORD(w) < ID_EDIT_FIRST + padCount) {
+                if (HIWORD(w) != BN_CLICKED) return TRUE;
                 const bool play = LOWORD(w) < ID_EDIT_FIRST;
                 const unsigned i = LOWORD(w) - (play ? ID_PAD_FIRST : ID_EDIT_FIRST);
                 editPad(i);
